@@ -18,16 +18,17 @@ function Summary({ rows }: { rows: { title: string; s: ProfitSummary }[] }) {
     <section className="mb-5">
       <div className="grid md:grid-cols-3 gap-3">
         {rows.map(({ title, s }) => {
-          const expenses = s.purchases + s.otherVariable + s.fixedProrated + s.wages;
+          const expenses = s.cogs + s.otherVariable + s.fixedProrated + s.wages;
           return (
             <div key={title} className="card">
               <h2 className="h2 mb-2">{title} <span className="muted text-sm font-normal">({s.from}{s.from !== s.to ? ` → ${s.to}` : ""})</span></h2>
               <dl className="space-y-2">
                 <div className="flex justify-between items-baseline"><dt>💰 المبيعات <span className="muted text-xs">(كاش + سداد كريدي)</span></dt><dd className="text-xl font-black"><Money m={s.revenueCash} /></dd></div>
-                <div className="flex justify-between items-baseline"><dt>🧾 المصاريف <span className="muted text-xs">(مشتريات + أجور + ثابتة + أخرى)</span></dt><dd className="text-xl font-black"><Money m={expenses} /></dd></div>
-                <div className={`flex justify-between items-baseline border-t pt-2 ${s.profitCash >= 0 ? "text-green-700" : "text-red-700"}`}><dt className="font-bold">📈 الربح</dt><dd className="text-2xl font-black"><Money m={s.profitCash} /></dd></div>
+                <div className="flex justify-between items-baseline"><dt>🧾 المصاريف <span className="muted text-xs">(مواد مستهلكة + أجور + ثابتة + أخرى)</span></dt><dd className="text-xl font-black"><Money m={expenses} /></dd></div>
+                <div className={`flex justify-between items-baseline border-t pt-2 ${s.profitConsumption >= 0 ? "text-green-700" : "text-red-700"}`}><dt className="font-bold">📈 الربح</dt><dd className="text-2xl font-black"><Money m={s.profitConsumption} /></dd></div>
               </dl>
-              <p className="muted text-xs mt-2">وخارج الحساب: تذاكر <Money m={s.ticketValue} /> ({s.ticketOrders} طلب) · غير مدفوع <Money m={s.unpaidValue} /> ({s.unpaidCount})</p>
+              <p className="muted text-xs mt-2">المواد المستهلكة = تكلفة ما بعتَه فقط. اشتريتَ مواد بـ <Money m={s.purchases} /> (ما لم يُستهلك يبقى مخزوناً وليس خسارة).</p>
+              <p className="muted text-xs mt-1">وخارج الحساب: تذاكر <Money m={s.ticketValue} /> ({s.ticketOrders} طلب) · غير مدفوع <Money m={s.unpaidValue} /> ({s.unpaidCount})</p>
             </div>
           );
         })}

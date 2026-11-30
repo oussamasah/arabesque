@@ -40,9 +40,9 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
         <Stat label="💰 المبيعات (كاش + سداد)" value={<Money m={sum.revenueCash} />} />
-        <Stat label="🧾 المصاريف" value={<Money m={sum.purchases + sum.otherVariable + sum.fixedProrated + sum.wages} />} hint={<>مشتريات <Money m={sum.purchases} /> · أجور <Money m={sum.wages} /> · ثابتة <Money m={sum.fixedProrated} /></>} />
-        <Stat label="📈 الربح" value={<Money m={sum.profitCash} />} tone={sum.profitCash >= 0 ? "good" : "bad"} hint="المبيعات − كل المصاريف" />
-        <Stat label="الربح (حسب الاستهلاك)" value={<Money m={sum.profitConsumption} />} tone={sum.profitConsumption >= 0 ? "good" : "bad"} hint={<>تكلفة المبيعات <Money m={sum.cogs} /> · مجاني <Money m={sum.freeGiveawaysCost} /></>} />
+        <Stat label="🧾 المصاريف" value={<Money m={sum.cogs + sum.otherVariable + sum.fixedProrated + sum.wages} />} hint={<>مواد مستهلكة <Money m={sum.cogs} /> · أجور <Money m={sum.wages} /> · ثابتة <Money m={sum.fixedProrated} /></>} />
+        <Stat label="📈 الربح" value={<Money m={sum.profitConsumption} />} tone={sum.profitConsumption >= 0 ? "good" : "bad"} hint="المبيعات − المواد المستهلكة − الأجور − الثابتة" />
+        <Stat label="الربح (حسب المشتريات)" value={<Money m={sum.profitCash} />} tone={sum.profitCash >= 0 ? "good" : "bad"} hint={<>مشتريات <Money m={sum.purchases} /> بدل المستهلك · مجاني <Money m={sum.freeGiveawaysCost} /></>} />
       </div>
 
       <section className="card overflow-x-auto mb-5">
