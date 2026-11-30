@@ -30,7 +30,7 @@ export async function loginAction(fd: FormData) {
   try {
     stage = await loginPassword(String(fd.get("email") ?? ""), String(fd.get("password") ?? ""));
   } catch (e) { errTo("/admin/login", e); }
-  redirect(stage === "enroll" ? "/admin/enroll" : "/admin/verify");
+  redirect(stage === "full" ? "/admin" : stage === "enroll" ? "/admin/enroll" : "/admin/verify");
 }
 
 export async function verifyAction(fd: FormData) {

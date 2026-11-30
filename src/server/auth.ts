@@ -63,6 +63,9 @@ async function newSession(db: Exec, adminId: number, stage: "totp" | "full", ip:
   });
 }
 
+/** Two-step verification is OFF by default (owner decision, 2026-11-30). Set REQUIRE_2FA=1 in the environment to turn it back on. */
+const REQUIRE_2FA = process.env.REQUIRE_2FA === "1";
+
 /** Step 1: email + password. Returns next stage. */
 export async function loginPassword(email: string, password: string): Promise<"totp" | "enroll" | "full"> {
   const db = await getDb();
@@ -76,6 +79,11 @@ export async function loginPassword(email: string, password: string): Promise<"t
   if (!a || !ok) {
     if (await isLocked(db, keys)) await raiseAlert(db, { severity: "critical", type: "login_lockout", dedupeKey: `lockout:${e}`, message: `قفل تسجيل الدخول بعد محاولات فاشلة (${e}, IP ${ip})` });
     throw new Error("البريد أو كلمة السر غير صحيحة");
+  }
+  if (!REQUIRE_2FA) {
+    await newSession(db, a.id, "full", ip);
+    await audit(db, a.email, "admin.login", "admin", a.id, null, null, ip);
+    return "full";
   }
   if (a.totpEnabled) { await newSession(db, a.id, "totp", ip); return "totp"; }
   // 2FA not set up yet: allow only the enrollment page
@@ -152,7 +160,7 @@ export async function getAdmin(): Promise<AdminCtx | null> {
   const db = await getDb();
   const s = await currentSession(db, "full");
   if (!s) return null;
-  if (!s.admin.totpEnabled) return null; // 2FA is mandatory
+  if (REQUIRE_2FA && !s.admin.totpEnabled) return null;
   return { id: s.admin.id, email: s.admin.email, tokenHash: s.tokenHash, totpEnabled: s.admin.totpEnabled };
 }
 
