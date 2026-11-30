@@ -8,7 +8,7 @@ import { assertInt } from "@/lib/money";
 import { shiftInfo } from "@/lib/time";
 
 export const DRAWER_REASON_AR: Record<string, string> = {
-  bank: "إيداع بنك", purchase: "مشتريات", owner: "أخذتُه لنفسي", fixed: "مصاريف ثابتة (إيجار/فواتير)", other: "أخرى", adjustment: "تسوية بعد العدّ",
+  bank: "إيداع بنك", purchase: "مشتريات", owner: "أخذتُه لنفسي", fixed: "مصاريف ثابتة (إيجار/فواتير)", other: "أخرى", adjustment: "تسوية بعد العدّ", deposit: "إضافة نقود للدرج (رصيد/تمويل)",
 };
 
 export interface DrawerBalance {
@@ -24,7 +24,7 @@ export async function drawerBalance(db: Exec): Promise<DrawerBalance> {
     t: sql<string>`coalesce(sum(${orders.totalMillimes}), 0)`, d: sql<string | null>`min(${orders.paidBusinessDay})`,
   }).from(orders).where(and(eq(orders.status, "ok"), eq(orders.paymentType, "cash"), sql`not (${orders.flags} && array['paid_to_owner','paid_by_worker']::text[])`));
   const [rep] = await db.select({ t: sql<string>`coalesce(sum(${creditLedger.amountMillimes}), 0)` }).from(creditLedger).where(eq(creditLedger.type, "payment"));
-  const [ex] = await db.select({ t: sql<string>`coalesce(sum(${expenses.amountMillimes}), 0)` }).from(expenses).where(and(eq(expenses.paidFrom, "drawer"), eq(expenses.active, true)));
+  const [ex] = await db.select({ t: sql<string>`coalesce(sum(${expenses.amountMillimes}), 0)` }).from(expenses).where(and(eq(expenses.kind, "variable"), eq(expenses.active, true))); // owner and tablet expenses are all paid from the drawer
   const [adv] = await db.select({ t: sql<string>`coalesce(sum(${workerAdvances.amountMillimes}), 0)` }).from(workerAdvances).where(isNull(workerAdvances.cancelledAt));
   const [pay] = await db.select({ t: sql<string>`coalesce(sum(${wagePayments.amountMillimes}), 0)` }).from(wagePayments).where(isNull(wagePayments.cancelledAt));
   const [wd] = await db.select({ t: sql<string>`coalesce(sum(${drawerWithdrawals.amountMillimes}), 0)` }).from(drawerWithdrawals).where(isNull(drawerWithdrawals.cancelledAt));
@@ -44,7 +44,7 @@ export async function addWithdrawal(db: Exec, amount: number, reason: string, ts
   if (!DRAWER_REASON_AR[reason] || reason === "adjustment") throw new Error("اختر السبب");
   const s = await getSettings(db);
   const [row] = await db.insert(drawerWithdrawals).values({
-    ts, businessDay: shiftInfo(ts, s.morning_start_hour, s.evening_start_hour).businessDay, amountMillimes: amount, reason, note, createdBy: actor,
+    ts, businessDay: shiftInfo(ts, s.morning_start_hour, s.evening_start_hour).businessDay, amountMillimes: reason === "deposit" ? -amount : amount, reason, note, createdBy: actor,
   }).returning();
   await audit(db, actor, "drawer.withdraw", "drawer", row.id, null, row);
   return row;

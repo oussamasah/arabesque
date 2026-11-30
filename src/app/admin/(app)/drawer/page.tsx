@@ -28,12 +28,12 @@ export default async function DrawerPage({ searchParams }: { searchParams: SP })
             <div className="flex justify-between"><dt>＋ سداد كريدي</dt><dd><Money m={b.repayments} /></dd></div>
           </dl>
           <dl className="space-y-1">
-            <div className="flex justify-between"><dt>− مصاريف مدفوعة من الدرج</dt><dd><Money m={b.drawerExpenses} /></dd></div>
+            <div className="flex justify-between"><dt>− مصاريف ومشتريات</dt><dd><Money m={b.drawerExpenses} /></dd></div>
             <div className="flex justify-between"><dt>− تسبقات وأجور للعمال</dt><dd><Money m={b.advances + b.wagesPaid} /></dd></div>
             <div className="flex justify-between"><dt>− سحوبات وتسويات مسجَّلة</dt><dd><Money m={b.withdrawals} /></dd></div>
           </dl>
         </div>
-        <p className="muted text-xs mt-2">المشتريات المسجَّلة «دفعها المالك» لا تُخصم من الدرج. إن دفعتها فعلاً من نقود الدرج فغيّر مصدرها إلى «من الدرج» أو سجّلها هنا كسحب.</p>
+        <p className="muted text-xs mt-2">كل المصاريف المسجَّلة (مشتريات المالك ومشتريات الشيفتات) والتسبقات تُخصم من الدرج. المصاريف الثابتة لا تُخصم إلا عند تسجيل دفعها هنا كسحب.</p>
       </section>
 
       <div className="grid md:grid-cols-2 gap-4 mb-4">
@@ -48,7 +48,7 @@ export default async function DrawerPage({ searchParams }: { searchParams: SP })
 
         <form action={withdrawAction} className="card space-y-3">
           <Back value="/admin/drawer" />
-          <h2 className="h2">② سحب من الدرج</h2>
+          <h2 className="h2">② سحب من الدرج / إضافة له</h2>
           <p className="muted text-sm">كلما أخذتَ نقداً من الدرج سجّله هنا حتى لا يظهر فرق.</p>
           <label className="block"><span className="lbl">المبلغ (DT)</span><input className="inp" name="amount" inputMode="decimal" dir="ltr" required /></label>
           <label className="block"><span className="lbl">السبب</span>
