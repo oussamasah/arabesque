@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import {
   cashCounts, creditLedger, customers, expenses, orderItems, orders, products, roster, stockCounts, stockItems, tickets,
+  wagePayments, workerAdvances,
 } from "@/db/schema";
 import type { Exec } from "@/db";
 import { audit, raiseAlert } from "./audit";
@@ -196,6 +197,31 @@ export async function profitSummary(db: Exec, from: string, to: string): Promise
   };
 }
 
+/** Real money position, all time: cash that came in minus cash that actually went out (fixed costs and unpaid wages are not cash yet). */
+export interface CashPosition {
+  since: string | null;
+  salesCash: number; creditRepayments: number; totalIn: number;
+  purchases: number; otherExpenses: number; wagesPaid: number; advances: number; totalOut: number;
+  net: number;
+}
+
+export async function cashPosition(db: Exec): Promise<CashPosition> {
+  const [paid] = await db.select({
+    t: sql<string>`coalesce(sum(${orders.totalMillimes}), 0)`, d: sql<string | null>`min(${orders.paidBusinessDay})`,
+  }).from(orders).where(and(eq(orders.status, "ok"), eq(orders.paymentType, "cash")));
+  const [rep] = await db.select({ t: sql<string>`coalesce(sum(${creditLedger.amountMillimes}), 0)` }).from(creditLedger).where(eq(creditLedger.type, "payment"));
+  const vars = await db.select().from(expenses).where(and(eq(expenses.kind, "variable"), eq(expenses.active, true)));
+  const [adv] = await db.select({ t: sql<string>`coalesce(sum(${workerAdvances.amountMillimes}), 0)` }).from(workerAdvances).where(isNull(workerAdvances.cancelledAt));
+  const [pay] = await db.select({ t: sql<string>`coalesce(sum(${wagePayments.amountMillimes}), 0)` }).from(wagePayments).where(isNull(wagePayments.cancelledAt));
+  const purchases = vars.filter((v) => v.isPurchase).reduce((a, v) => a + v.amountMillimes, 0);
+  const otherExpenses = vars.filter((v) => !v.isPurchase).reduce((a, v) => a + v.amountMillimes, 0);
+  const salesCash = Number(paid.t), creditRepayments = Number(rep.t);
+  const totalIn = salesCash + creditRepayments;
+  const wagesPaid = Number(pay.t), advances = Number(adv.t);
+  const totalOut = purchases + otherExpenses + wagesPaid + advances;
+  return { since: paid.d, salesCash, creditRepayments, totalIn, purchases, otherExpenses, wagesPaid, advances, totalOut, net: totalIn - totalOut };
+}
+
 export interface ShiftRow {
   businessDay: string; shift: Shift; worker: string; orders: number; voids: number; ticketOrders: number; ticketValue: number; totalValue: number; cashValue: number; pending: number;
   /** orders served in this shift that were not paid (still pending, or recorded as left without paying) */
@@ -290,14 +316,19 @@ export async function productStats(db: Exec, from: string, to: string): Promise<
   const prods = await db.select().from(products);
   const now = new Date();
   const out: ProductStat[] = [];
-  for (const p of prods) {
+  const costCache = new Map<number, Promise<number>>();
+  const cost = (id: number) => { let c = costCache.get(id); if (!c) { c = costAt(db, id, now); costCache.set(id, c); } return c; };
+  const live = prods.filter((p) => p.active || rows.some((r) => r.pid === p.id));
+  const info = await Promise.all(live.map(async (p) => {
+    const [currentPrice, recipe] = await Promise.all([priceAt(db, p.id, now), recipeAt(db, p.id, now)]);
+    let unit = 0;
+    const costs = await Promise.all((recipe?.lines ?? []).map((l) => cost(l.stockItemId)));
+    (recipe?.lines ?? []).forEach((l, i) => { unit += l.qtyBase * costs[i]; });
+    return { currentPrice, currentUnitCost: roundHalfUp(unit, 3) };
+  }));
+  for (const [i, p] of live.entries()) {
     const mine = rows.filter((r) => r.pid === p.id);
-    const currentPrice = await priceAt(db, p.id, now);
-    const recipe = await recipeAt(db, p.id, now);
-    let currentUnitCost = 0;
-    for (const l of recipe?.lines ?? []) currentUnitCost += l.qtyBase * (await costAt(db, l.stockItemId, now));
-    currentUnitCost = roundHalfUp(currentUnitCost, 3);
-    if (!mine.length && !p.active) continue;
+    const { currentPrice, currentUnitCost } = info[i];
     const st: ProductStat = {
       productId: p.id, name: p.nameAr, units: 0, paidUnits: 0, freeUnits: 0, creditUnits: 0, unpaidUnits: 0, revenue: 0, cost: 0, profit: 0,
       currentPrice, currentUnitCost, unitMargin: currentPrice === null ? null : roundHalfUp(currentPrice - currentUnitCost, 3), lossMaking: false,

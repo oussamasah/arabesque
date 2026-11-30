@@ -1,5 +1,5 @@
 import { getDb } from "@/db";
-import { creditAging, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
+import { cashPosition, creditAging, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
 import { getSettings } from "@/server/settings";
 import { Money, PageTitle, RangeForm, Stat, one, type SP } from "@/admin/ui";
 import { monthStart, shiftInfo } from "@/lib/time";
@@ -13,8 +13,8 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
   const today = shiftInfo(new Date(), s.morning_start_hour, s.evening_start_hour).businessDay;
   const from = one(sp.from) || monthStart(today);
   const to = one(sp.to) || today;
-  const [sum, prods, hours, workers, credit] = await Promise.all([
-    profitSummary(db, from, to), productStats(db, from, to), salesByHour(db, from, to), workerStats(db, from, to), creditAging(db, today),
+  const [sum, prods, hours, workers, credit, cash] = await Promise.all([
+    profitSummary(db, from, to), productStats(db, from, to), salesByHour(db, from, to), workerStats(db, from, to), creditAging(db, today), cashPosition(db),
   ]);
   const maxH = Math.max(1, ...hours.map((h) => h.orders));
   const best = prods.filter((p) => p.units > 0).slice(0, 5);
@@ -31,11 +31,30 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
           <a key={k} className="btn btn-ghost btn-sm" href={`/admin/export/${k}?${q}`}>{l}</a>
         ))}
       </div>
+      <section className="card mb-4 border-2 border-[var(--brand)]">
+        <h2 className="h2 mb-1">💵 كم عندي نقداً الآن؟ <span className="muted text-sm font-normal">(منذ أول مبيعات {cash.since ?? "—"})</span></h2>
+        <div className={`text-3xl font-black mb-2 ${cash.net >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={cash.net} /></div>
+        <div className="grid sm:grid-cols-2 gap-x-6 text-sm">
+          <dl className="space-y-1">
+            <div className="flex justify-between"><dt>＋ مبيعات كاش</dt><dd className="num"><Money m={cash.salesCash} /></dd></div>
+            <div className="flex justify-between"><dt>＋ سداد كريدي</dt><dd className="num"><Money m={cash.creditRepayments} /></dd></div>
+            <div className="flex justify-between font-bold border-t pt-1"><dt>المقبوض</dt><dd className="num"><Money m={cash.totalIn} /></dd></div>
+          </dl>
+          <dl className="space-y-1">
+            <div className="flex justify-between"><dt>− مشتريات</dt><dd className="num"><Money m={cash.purchases} /></dd></div>
+            <div className="flex justify-between"><dt>− مصاريف أخرى</dt><dd className="num"><Money m={cash.otherExpenses} /></dd></div>
+            <div className="flex justify-between"><dt>− أجور مدفوعة + تسبقات</dt><dd className="num"><Money m={cash.wagesPaid + cash.advances} /></dd></div>
+            <div className="flex justify-between font-bold border-t pt-1"><dt>المصروف فعلاً</dt><dd className="num"><Money m={cash.totalOut} /></dd></div>
+          </dl>
+        </div>
+        <p className="muted text-xs mt-2">تقدير من السجلات: لا يشمل مالاً كان معك قبل بدء النظام، ولا الإيجار والفواتير الثابتة التي لم تُسجَّل كمصروف مدفوع، ولا أجور لم تُدفع بعد. للتأكد: عدّ الدرج فعلياً من صفحة «الشيفتات والكاش».</p>
+      </section>
+
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-        <Stat label="الإيراد النقدي" value={<Money m={sum.revenueCash} />} />
-        <Stat label="الربح (نقدي)" value={<Money m={sum.profitCash} />} tone={sum.profitCash >= 0 ? "good" : "bad"} />
-        <Stat label="الربح (استهلاك)" value={<Money m={sum.profitConsumption} />} tone={sum.profitConsumption >= 0 ? "good" : "bad"} />
-        <Stat label="تكلفة المبيعات" value={<Money m={sum.cogs} />} hint={`مجاني: ${(sum.freeGiveawaysCost / 1000).toFixed(3)} DT`} />
+        <Stat label="💰 المبيعات (كاش + سداد)" value={<Money m={sum.revenueCash} />} />
+        <Stat label="🧾 المصاريف" value={<Money m={sum.purchases + sum.otherVariable + sum.fixedProrated + sum.wages} />} hint={<>مشتريات <Money m={sum.purchases} /> · أجور <Money m={sum.wages} /> · ثابتة <Money m={sum.fixedProrated} /></>} />
+        <Stat label="📈 الربح" value={<Money m={sum.profitCash} />} tone={sum.profitCash >= 0 ? "good" : "bad"} hint="المبيعات − كل المصاريف" />
+        <Stat label="الربح (حسب الاستهلاك)" value={<Money m={sum.profitConsumption} />} tone={sum.profitConsumption >= 0 ? "good" : "bad"} hint={<>تكلفة المبيعات <Money m={sum.cogs} /> · مجاني <Money m={sum.freeGiveawaysCost} /></>} />
       </div>
 
       <section className="card overflow-x-auto mb-5">
@@ -84,7 +103,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
           <thead><tr><th>المسؤول</th><th>شيفتات</th><th>طلبات</th><th>ملغاة</th><th>تذاكر</th><th>مبيعات كاش</th><th>متوسط الهامش المستعمل</th><th>مجموع فروق الكاش</th><th>🔴 / 🟡</th></tr></thead>
           <tbody>
             {workers.map((w) => (
-              <tr key={w.worker}><td className="font-semibold">{w.worker}</td><td className="num">{w.shifts}</td><td className="num">{w.orders}</td><td className="num">{w.voids}</td><td className="num">{w.ticketOrders}</td><td><Money m={w.salesCash} /></td><td className="num">{w.marginAvg === null ? "—" : `${w.marginAvg}%`}</td><td><Money m={w.cashVariance} /></td><td className="num">{w.red} / {w.yellow}</td></tr>
+              <tr key={w.worker}><td className="font-semibold">{w.worker === "—" ? "غير محدد (عيّن العامل في الشيفتات)" : w.worker}</td><td className="num">{w.shifts}</td><td className="num">{w.orders}</td><td className="num">{w.voids}</td><td className="num">{w.ticketOrders}</td><td><Money m={w.salesCash} /></td><td className="num">{w.marginAvg === null ? "—" : Math.abs(w.marginAvg) > 999 ? "غير موثوق" : `${w.marginAvg}%`}</td><td><Money m={w.cashVariance} /></td><td className="num">{w.red} / {w.yellow}</td></tr>
             ))}
           </tbody>
         </table>
