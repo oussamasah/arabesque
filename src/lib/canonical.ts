@@ -30,7 +30,15 @@ export interface OrderPayPayload {
   ticket_code_hash?: string;
 }
 
-export type EventType = "order.create" | "order.pay";
+/** purchase.create — something bought by the worker with the shift cash: a material from the list (item_id + qty_milli = quantity x 1000) or a free item (label). */
+export interface PurchaseCreatePayload {
+  item_id?: number;
+  label?: string;
+  qty_milli?: number;
+  amount_millimes: number;
+}
+
+export type EventType = "order.create" | "order.pay" | "purchase.create";
 
 export interface EventEnvelope {
   client_event_id: string;
@@ -39,7 +47,7 @@ export interface EventEnvelope {
   type: EventType;
   client_ts: number;
   clock_offset_ms: number;
-  payload: OrderCreatePayload | OrderPayPayload;
+  payload: OrderCreatePayload | OrderPayPayload | PurchaseCreatePayload;
   prev_hash: string | null;
   hash: string;
 }

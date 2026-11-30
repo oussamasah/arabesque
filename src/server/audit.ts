@@ -48,6 +48,7 @@ export async function resolveAlerts(db: Exec, dedupeKey: string) {
 
 export const ALERT_TYPE_AR: Record<string, string> = {
   missing_stock_count: "جرد المخزون غير مسجَّل",
+  worker_purchase: "مشتريات العامل من كاش الشيفت",
   low_stock: "مخزون منخفض",
   stock_running_out: "المخزون سينفد قريباً",
   negative_stock: "مخزون سالب",

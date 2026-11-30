@@ -4,14 +4,14 @@
  * (otherwise the tablet is "blind": prices are not even stored here). Never shows stock, ticket owner/value/type or reports.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { appendEvent, getMeta, isTicketUsedLocally, listShiftActivity, listUnpaid, loadConfig, pendingCount, type DeviceConfig, type ShiftOrder, type ShiftPayment, type UnpaidOrder } from "./store";
+import { appendEvent, getMeta, isTicketUsedLocally, listShiftActivity, listShiftPurchases, listUnpaid, loadConfig, pendingCount, type DeviceConfig, type ShiftOrder, type ShiftPayment, type ShiftPurchase, type UnpaidOrder } from "./store";
 import { checkTicketOnline, heartbeat, pair, pullConfig, pushPending, Unauthorized } from "./sync";
 import { Scanner } from "./Scanner";
 import { extractTicketToken, normaliseShortCode } from "@/lib/canonical";
 import { sha256Hex } from "@/lib/sha256";
 
 type Cart = Record<number, number>;
-type Step = "cart" | "confirm" | "ticket" | "unpaid" | "pay" | "shift";
+type Step = "cart" | "confirm" | "ticket" | "unpaid" | "pay" | "shift" | "purchase";
 type Items = { product_id: number; qty: number }[];
 
 /** 1700 → "1.700" */
@@ -57,6 +57,7 @@ export default function PosApp() {
   const [deviceName, setDeviceName] = useState("");
   const [unauthorized, setUnauthorized] = useState(false);
   const [shiftData, setShiftData] = useState<{ orders: ShiftOrder[]; payments: ShiftPayment[]; start: number; name: string } | null>(null);
+  const [shiftBuys, setShiftBuys] = useState<ShiftPurchase[]>([]);
   const backoff = useRef(5000);
   const syncing = useRef(false);
 
@@ -174,6 +175,29 @@ export default function PosApp() {
     const t = setInterval(refreshShift, 30_000);
     return () => clearInterval(t);
   }, [step, refreshShift]);
+
+  const refreshBuys = useCallback(async () => {
+    if (!config) return;
+    try { setShiftBuys(await listShiftPurchases(currentShift(config.settings).start)); } catch { /* ignore */ }
+  }, [config]);
+  useEffect(() => { if (step === "purchase") void refreshBuys(); }, [step, refreshBuys]);
+
+  /** Something bought with the shift cash: a material from the list, or a free item. */
+  const savePurchase = async (p: { item_id?: number; label?: string; qty_milli?: number; amount_millimes: number }) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const ev = await appendEvent("purchase.create", p);
+      flash("تم تسجيل الشراء ✓", labelOf(ev.seq));
+      setPending(await pendingCount());
+      await refreshBuys();
+      void syncNow();
+    } catch {
+      alert("خطأ في الحفظ — أعد المحاولة");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // ---------------------------------------------------------------- catalogue
   const products = useMemo(() => (config?.products ?? []).slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id), [config]);
@@ -314,6 +338,8 @@ export default function PosApp() {
           )}
           <button onClick={() => { setStep("shift"); pullConfig().then(setConfig).catch(() => {}); }} data-testid="shift-btn"
             className="rounded-full px-4 py-2 font-bold bg-white/20">طلبات الشيفت</button>
+          <button onClick={() => setStep("purchase")} data-testid="purchase-btn"
+            className="rounded-full px-4 py-2 font-bold bg-white/20">مشتريات</button>
           <button onClick={() => { void refreshUnpaid(); setStep("unpaid"); pullConfig().then(setConfig).catch(() => {}); }} data-testid="unpaid-btn"
             className={`rounded-full px-4 py-2 font-bold ${unpaid.length ? "bg-yellow-300 text-black" : "bg-white/20"}`}>
             غير مدفوعة: {unpaid.length}
@@ -503,6 +529,10 @@ export default function PosApp() {
           nameOf={(id) => products.find((p) => p.id === id)?.name_ar ?? "?"} labelOf={labelOf} onClose={() => setStep("cart")} />
       )}
 
+      {step === "purchase" && (
+        <PurchaseScreen materials={config.materials ?? []} list={shiftBuys} busy={busy} onSave={savePurchase} onClose={() => setStep("cart")} />
+      )}
+
       {success && (
         <div className="fixed inset-0 bg-green-600 text-white flex flex-col items-center justify-center z-50" data-testid="success">
           <div className="text-[9rem] leading-none">✓</div>
@@ -549,6 +579,86 @@ function PairScreen({ onPaired, revoked }: { onPaired: () => void; revoked: bool
 }
 
 const PAY_AR = { cash: "كاش", ticket: "تذكرة" } as const;
+
+/** Purchases the worker made with the shift cash: pick a material (or "other"), enter the quantity and the amount paid. */
+function PurchaseScreen({ materials, list, busy, onSave, onClose }: {
+  materials: { id: number; name_ar: string; unit: string }[]; list: ShiftPurchase[]; busy: boolean;
+  onSave: (p: { item_id?: number; label?: string; qty_milli?: number; amount_millimes: number }) => Promise<void>; onClose: () => void;
+}) {
+  const [sel, setSel] = useState<number | "other" | null>(null);
+  const [label, setLabel] = useState("");
+  const [qty, setQty] = useState("");
+  const [amount, setAmount] = useState("");
+  const [err, setErr] = useState("");
+  const mat = typeof sel === "number" ? materials.find((m) => m.id === sel) : undefined;
+  const num = (v: string) => { const n = Number(v.replace(",", ".").trim()); return Number.isFinite(n) ? n : NaN; };
+  const nameOf = (b: ShiftPurchase) => (b.item_id ? materials.find((m) => m.id === b.item_id)?.name_ar ?? "مادة" : b.label);
+  const unitOf = (b: ShiftPurchase) => materials.find((m) => m.id === b.item_id)?.unit ?? "";
+  const total = list.reduce((a, b) => a + b.amount_millimes, 0);
+
+  const submit = async () => {
+    const a = num(amount);
+    if (!(a > 0) || a > 500) { setErr("اكتب المبلغ المدفوع (بالدينار)"); return; }
+    const amount_millimes = Math.round(a * 1000);
+    if (sel === "other") {
+      if (!label.trim()) { setErr("اكتب اسم ما اشتريته"); return; }
+      await onSave({ label: label.trim().slice(0, 40), amount_millimes });
+    } else if (mat) {
+      const q = num(qty);
+      if (!(q > 0) || q > 10000) { setErr("اكتب الكمية"); return; }
+      await onSave({ item_id: mat.id, qty_milli: Math.round(q * 1000), amount_millimes });
+    } else { setErr("اختر ما اشتريته"); return; }
+    setSel(null); setLabel(""); setQty(""); setAmount(""); setErr("");
+  };
+
+  return (
+    <div className="fixed inset-0 z-40 bg-[var(--paper)] flex flex-col" data-testid="purchase-screen">
+      <div className="flex items-center gap-3 px-4 py-3 bg-[var(--brand)] text-white">
+        <h2 className="text-3xl font-bold">مشتريات من كاش الشيفت</h2>
+        <button className="pos-btn bg-white text-[var(--brand)] px-8 mr-auto" onClick={onClose}>رجوع</button>
+      </div>
+      <div className="flex-1 pos-scroll p-3 space-y-3">
+        <p className="text-xl text-gray-700">اختر ما اشتريته، ثم اكتب الكمية والمبلغ الذي دفعته من الدرج.</p>
+        <div className="flex flex-wrap gap-2">
+          {materials.map((m) => (
+            <button key={m.id} onClick={() => { setSel(m.id); setErr(""); }}
+              className={`pos-chip ${sel === m.id ? "bg-[var(--brand)] text-white" : "bg-white text-[var(--ink)]"}`}>{m.name_ar}</button>
+          ))}
+          <button onClick={() => { setSel("other"); setErr(""); }}
+            className={`pos-chip ${sel === "other" ? "bg-[var(--brand)] text-white" : "bg-yellow-200 text-black"}`}>أخرى…</button>
+        </div>
+        {sel !== null && (
+          <div className="bg-white rounded-2xl p-4 shadow-sm space-y-3">
+            {sel === "other" ? (
+              <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={40} placeholder="ماذا اشتريت؟ (مثلاً: نقل، صيانة…)"
+                className="w-full text-2xl border-2 rounded-xl p-3" />
+            ) : (
+              <label className="block"><span className="text-xl font-bold">{mat?.name_ar} — الكمية ({mat?.unit})</span>
+                <input value={qty} onChange={(e) => setQty(e.target.value)} inputMode="decimal" dir="ltr" placeholder="مثال 2" className="w-full text-3xl border-2 rounded-xl p-3 mt-1" /></label>
+            )}
+            <label className="block"><span className="text-xl font-bold">المبلغ المدفوع (د)</span>
+              <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" dir="ltr" placeholder="مثال 3.500" className="w-full text-3xl border-2 rounded-xl p-3 mt-1" /></label>
+            {err && <p className="text-xl font-bold text-red-700">{err}</p>}
+            <button className="pos-btn bg-[var(--brand)] text-white w-full" disabled={busy} onClick={() => void submit()}>تسجيل الشراء</button>
+          </div>
+        )}
+        <h3 className="text-2xl font-bold pt-2">مشتريات هذا الشيفت <span dir="ltr" className="mr-2">{dt(total)} د</span></h3>
+        {list.length === 0 ? <p className="text-xl text-gray-500">لا مشتريات بعد</p> : (
+          <table className="w-full bg-white rounded-2xl overflow-hidden text-xl"><tbody>
+            {list.map((b) => (
+              <tr key={b.id} className="border-b">
+                <td className="p-2 text-gray-500" dir="ltr">{hhmm(b.at)}</td>
+                <td className="p-2 font-bold">{nameOf(b)}</td>
+                <td className="p-2" dir="ltr">{b.qty_milli ? `${b.qty_milli / 1000} ${unitOf(b)}` : ""}</td>
+                <td className="p-2 font-black" dir="ltr">{dt(b.amount_millimes)}</td>
+              </tr>
+            ))}
+          </tbody></table>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function SumCard({ label, value, cls = "" }: { label: string; value: string; cls?: string }) {
   return (

@@ -65,6 +65,9 @@ export class FakeTablet {
       ...(opts.tableRef ? { table_ref: opts.tableRef } : {}),
     }, opts.at);
   }
+  purchase(payload: { item_id?: number; label?: string; qty_milli?: number; amount_millimes: number }, at?: Date): EventEnvelope {
+    return this.build("purchase.create", payload, at);
+  }
   pay(orderId: string, opts: { at?: Date; payment?: "cash" | "ticket"; tokenHash?: string; codeHash?: string } = {}): EventEnvelope {
     return this.build("order.pay", {
       order_id: orderId, payment: opts.payment ?? "cash",

@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, eq, gte, inArray, isNull, ne, or } from "drizzle-orm";
 import { devices, orderItems, orders, products, stockItems } from "@/db/schema";
+import { bigUnitLabel, type StockKind } from "@/lib/units";
 import type { Exec } from "@/db";
 import { getSettings } from "./settings";
 import { priceAt, recipeAt } from "./catalog";
@@ -55,6 +56,9 @@ export async function buildDeviceConfig(db: Exec, dev: typeof devices.$inferSele
     products: products_,
     show_prices: withPrices,
     unavailable,
+    materials: (await db.select({ id: stockItems.id, name_ar: stockItems.nameAr, kind: stockItems.kind }).from(stockItems)
+      .where(and(eq(stockItems.active, true), isNull(stockItems.deletedAt))).orderBy(asc(stockItems.nameAr)))
+      .map((m) => ({ id: m.id, name_ar: m.name_ar, unit: bigUnitLabel(m.kind as StockKind) })),
     ...(withPrices ? { order_totals: Object.fromEntries([...totals, ...open].map((t) => [t.id, t.total])) } : {}),
     void_orders: voided.map((v) => v.id),
     settings: { morning_start_hour: s.morning_start_hour, evening_start_hour: s.evening_start_hour },

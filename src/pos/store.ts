@@ -5,13 +5,15 @@
  * events (append-only outbox + permanent local log), used_tickets (locally consumed ticket hashes).
  */
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import { canonicalJson, type EventEnvelope, type EventType, type OrderCreatePayload, type OrderPayPayload } from "@/lib/canonical";
+import { canonicalJson, type EventEnvelope, type EventType, type OrderCreatePayload, type OrderPayPayload, type PurchaseCreatePayload } from "@/lib/canonical";
 import { sha256Hex, uuidv4 } from "@/lib/sha256";
 
 export interface DeviceConfig {
   business_name: string;
   device_name: string;
   products: { id: number; name_ar: string; name_fr: string | null; category: string | null; color: string | null; image?: string | null; sort_order: number; price_millimes?: number | null }[];
+  /** materials the worker may record a purchase of (names and units only) */
+  materials?: { id: number; name_ar: string; unit: string }[];
   /** product id → names of the materials that ran out (a warning only, selling is not blocked) */
   unavailable?: Record<string, string>;
   /** Owner setting: show prices and totals on the tablet */
@@ -118,7 +120,8 @@ export async function appendEvent(type: EventType, payload: EventEnvelope["paylo
   await tx.objectStore("events").add(ev);
   await meta.put(seq + 1, "next_seq");
   await meta.put(hash, "last_hash");
-  const th = payload.ticket_token_hash ?? payload.ticket_code_hash;
+  const tk = payload as { ticket_token_hash?: string; ticket_code_hash?: string };
+  const th = tk.ticket_token_hash ?? tk.ticket_code_hash;
   if (th) await tx.objectStore("used_tickets").put({ hash: th, at: Date.now() });
   await tx.done;
   return ev;
@@ -264,4 +267,19 @@ export async function listShiftActivity(since: number, voided: string[] = [], de
     .filter((x): x is ShiftPayment => !!x && !gone.has(x.order_id))
     .sort((a, b) => b.at - a.at);
   return { orders, payments };
+}
+
+export interface ShiftPurchase { id: string; at: number; label: string; qty_milli?: number; item_id?: number; amount_millimes: number; status: StoredEvent["status"] }
+
+/** Purchases made with the shift cash on this tablet since `since` (start of the shift). */
+export async function listShiftPurchases(since: number): Promise<ShiftPurchase[]> {
+  const db = await posDb();
+  const deviceId = await db.get("meta", "device_id");
+  return (await db.getAll("events"))
+    .filter((e) => e.envelope.device_id === deviceId && e.envelope.type === "purchase.create" && e.created_at >= since)
+    .sort((a, b) => b.seq - a.seq)
+    .map((e) => {
+      const p = e.envelope.payload as PurchaseCreatePayload;
+      return { id: e.client_event_id, at: e.created_at, label: p.label ?? "", qty_milli: p.qty_milli, item_id: p.item_id, amount_millimes: p.amount_millimes, status: e.status };
+    });
 }

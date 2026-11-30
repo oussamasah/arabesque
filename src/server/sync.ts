@@ -6,8 +6,9 @@ import type { DB } from "@/db";
 import { raiseAlert } from "./audit";
 import { sha256Hex } from "./crypto";
 import { createOrder, OrderRejected, payOrder } from "./orders";
+import { PurchaseRejected, recordWorkerPurchase } from "./workerPurchases";
 import { getSettings } from "./settings";
-import { hashInput, type EventEnvelope, type OrderCreatePayload, type OrderPayPayload } from "@/lib/canonical";
+import { hashInput, type EventEnvelope, type OrderCreatePayload, type OrderPayPayload, type PurchaseCreatePayload } from "@/lib/canonical";
 import { shiftInfo } from "@/lib/time";
 
 export const MAX_BATCH = 50;
@@ -43,6 +44,16 @@ export const envelopeSchema = z.union([
       ticket_token_hash: hex64.optional(),
       ticket_code_hash: hex64.optional(),
     }).strict(),
+  }).strict(),
+  z.object({
+    ...base,
+    type: z.literal("purchase.create"),
+    payload: z.object({
+      item_id: z.number().int().positive().optional(),
+      label: z.string().trim().min(1).max(40).optional(),
+      qty_milli: z.number().int().min(1).max(10_000_000).optional(),
+      amount_millimes: z.number().int().min(0).max(500_000),
+    }).strict().refine((p) => !!p.item_id || !!p.label, "item or label required"),
   }).strict(),
 ]);
 
@@ -137,6 +148,8 @@ export async function processPush(db: DB, device: Device, rawEvents: unknown[], 
             orderId: pl.order_id, payment: pl.payment, at: effective, deviceId: dev.id, label,
             ticketTokenHash: pl.ticket_token_hash ?? null, ticketCodeHash: pl.ticket_code_hash ?? null, actor: `device:${dev.name}`,
           });
+        } else if (env.type === "purchase.create") {
+          await recordWorkerPurchase(tx, env.payload as PurchaseCreatePayload, effective, dev.name, label, `device:${dev.name}`);
         } else {
           const pl = env.payload as OrderCreatePayload;
           await createOrder(tx, {
@@ -150,14 +163,14 @@ export async function processPush(db: DB, device: Device, rawEvents: unknown[], 
       });
       res.acked.push(env.client_event_id);
     } catch (e) {
-      const reason = e instanceof OrderRejected ? e.code : "processing_error";
+      const reason = e instanceof OrderRejected || e instanceof PurchaseRejected ? e.code : "processing_error";
       // keep the raw event (nothing is lost) and advance the chain: the event itself is authentic
       await db.insert(syncEvents).values({ deviceId: dev.id, seq: env.seq, clientEventId: env.client_event_id, type: env.type, payload: env as object, prevHash: env.prev_hash, hash: env.hash, status: "rejected", reason });
       await db.update(devices).set({ lastSeq: env.seq, lastHash: env.hash, lastClockOffsetMs: env.clock_offset_ms, lastSyncAt: now, lastSeenAt: now }).where(eq(devices.id, dev.id));
       // (alerts raised inside the rolled-back transaction are lost, so the alert is raised here)
       const alertType = ({ unknown_product: "unknown_product", already_paid: "double_payment", order_void: "pay_after_void" } as Record<string, string>)[reason] ?? "rejected_event";
       await raiseAlert(db, { severity: "warn", type: alertType, ref: `device:${dev.id}:${env.seq}`, ...info, message: `حدث مرفوض من ${dev.name} (${label}): ${(e as Error).message}` });
-      if (!(e instanceof OrderRejected)) console.error("sync processing error", e);
+      if (!(e instanceof OrderRejected) && !(e instanceof PurchaseRejected)) console.error("sync processing error", e);
       res.rejected.push({ client_event_id: env.client_event_id, reason });
     }
     dev = (await db.select().from(devices).where(eq(devices.id, dev.id)))[0];
