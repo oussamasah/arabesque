@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 import type { Exec } from "@/db";
 import { audit } from "./audit";
-import { applyMovement, checkStockAlerts } from "./stock";
+import { applyMovement, checkStockAlerts, undoPurchaseReserve } from "./stock";
 import { createOrder, voidOrder } from "./orders";
 import { customerBalance } from "./tickets";
 import { assertInt } from "@/lib/money";
@@ -36,6 +36,7 @@ export async function cancelMovement(db: Exec, movementId: number, reason: strin
   if (!m) throw new Error("حركة غير موجودة");
   if (!["purchase", "waste", "staff_consumption"].includes(m.type)) throw new Error("لا يمكن إلغاء هذا النوع من الحركات هنا");
   if ((await cancelledMovementIds(db, [m.id])).size) throw new Error("ملغاة مسبقاً");
+  if (m.type === "purchase") await undoPurchaseReserve(db, m.id, actor);
   const rev = await applyMovement(db, {
     ts: m.ts, stockItemId: m.stockItemId, deltaBase: -m.deltaBase, type: "correction",
     refType: CANCEL_REF, refId: String(m.id), note: `إلغاء: ${reason}`, createdBy: actor,

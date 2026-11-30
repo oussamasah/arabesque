@@ -23,20 +23,22 @@ export default async function PurchasePage({ searchParams }: { searchParams: SP 
       <form action={purchaseInvoiceAction} className="card max-w-3xl space-y-4">
         <Back value="/admin/stock/purchase" />
         <div className="space-y-2">
-          <div className="grid grid-cols-[1fr_8rem_8rem] gap-2 muted text-sm px-1">
-            <span>المادة</span><span>الكمية</span><span>المبلغ (DT)</span>
+          <div className="grid grid-cols-[1fr_7rem_7rem_8rem] gap-2 muted text-sm px-1">
+            <span>المادة</span><span>الكمية</span><span>المبلغ (DT)</span><span>للمقهى الآن</span>
           </div>
           {Array.from({ length: ROWS }, (_, i) => (
-            <div key={i} className="grid grid-cols-[1fr_8rem_8rem] gap-2">
+            <div key={i} className="grid grid-cols-[1fr_7rem_7rem_8rem] gap-2">
               <select name={`item_${i}`} className="inp text-base" defaultValue="">
                 <option value="">— اختر —</option>
                 {items.map((it) => <option key={it.id} value={it.id}>{it.nameAr} ({bigUnitLabel(it.kind as StockKind)})</option>)}
               </select>
               <input name={`qty_${i}`} className="inp text-base" inputMode="decimal" dir="ltr" placeholder="مثال 5" />
               <input name={`total_${i}`} className="inp text-base" inputMode="decimal" dir="ltr" placeholder="مثال 40" />
+              <input name={`cafe_${i}`} className="inp text-base" inputMode="decimal" dir="ltr" placeholder="الكل" />
             </div>
           ))}
           <p className="muted text-xs">الكمية بالكيلو للوزن، باللتر للسوائل، أو بالعدد للقطع (الوحدة بين قوسين).</p>
+          <p className="muted text-xs"><b>للمقهى الآن:</b> الكمية التي تسلّمها للعمال فعلاً. اتركها فارغة لتسليم الكل. الباقي يبقى في «المخزن» عندك ولا يظهر للعمال، وتسلّمه لاحقاً من «تسليم للمقهى». المبلغ كله يُحسب مصروفاً الآن.</p>
         </div>
 
         <div className="group rounded-xl border p-3">

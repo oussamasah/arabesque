@@ -23,6 +23,8 @@ export default async function EditPurchase({ params, searchParams }: { params: P
   const [it] = await db.select().from(stockItems).where(eq(stockItems.id, m.stockItemId));
   const [e] = await db.select().from(expenses).where(and(eq(expenses.purchaseRef, m.id), eq(expenses.isPurchase, true)));
   const kind = it.kind as StockKind;
+  const parts = await db.select().from(stockMovements).where(and(eq(stockMovements.refType, "purchase_reserve"), eq(stockMovements.refId, String(m.id))));
+  const reserved = parts.reduce((a, t) => a - t.deltaBase, 0);
   const qty = String(m.deltaBase / basePerBig(kind));
   const back = "/admin/stock/purchase";
   return (
@@ -34,6 +36,7 @@ export default async function EditPurchase({ params, searchParams }: { params: P
       <form action={editPurchaseAction} className="card max-w-xl space-y-3">
         <Back value={back} /><input type="hidden" name="id" value={m.id} />
         <label className="block"><span className="lbl">الكمية ({bigUnitLabel(kind)})</span><input className="inp" name="qty" inputMode="decimal" dir="ltr" defaultValue={qty} required /></label>
+        <label className="block"><span className="lbl">المسلَّم للمقهى الآن ({bigUnitLabel(kind)}) — فارغ = الكل</span><input className="inp" name="cafe" inputMode="decimal" dir="ltr" defaultValue={reserved > 0 ? String((m.deltaBase - reserved) / basePerBig(kind)) : ""} /></label>
         <label className="block"><span className="lbl">المبلغ (DT)</span><input className="inp" name="total" inputMode="decimal" dir="ltr" defaultValue={millimesToInput(e?.amountMillimes ?? 0)} required /></label>
         <label className="block"><span className="lbl">وقت الاستلام</span><input className="inp" type="datetime-local" name="ts" defaultValue={toTunisLocalInput(m.ts)} /></label>
         <label className="block"><span className="lbl">ملاحظة</span><input className="inp" name="note" defaultValue={m.note ?? ""} /></label>

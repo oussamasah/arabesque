@@ -47,7 +47,7 @@ export default async function StockPage({ searchParams }: { searchParams: SP }) 
         </div>
       )}
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-5">
         <Link href="/admin/stock/purchase" className="card text-center hover:bg-[#fbf6f0] py-5">
           <div className="text-3xl">📦</div><div className="font-bold mt-1">شراء</div><div className="muted text-xs">سلعة دخلت المقهى</div>
         </Link>
@@ -56,6 +56,9 @@ export default async function StockPage({ searchParams }: { searchParams: SP }) 
         </Link>
         <Link href="/admin/stock/shifts" className="card text-center hover:bg-[#fbf6f0] py-5">
           <div className="text-3xl">📊</div><div className="font-bold mt-1">الجرد حسب الشيفت</div><div className="muted text-xs">أي شيفت فيه نقص</div>
+        </Link>
+        <Link href="/admin/stock/transfer" className="card text-center hover:bg-[#fbf6f0] py-5">
+          <div className="text-3xl">🚚</div><div className="font-bold mt-1">المخزن ← المقهى</div><div className="muted text-xs">سلّم كمية للعمال من احتياطيك</div>
         </Link>
         <Link href="/admin/stock/loss" className="card text-center hover:bg-[#fbf6f0] py-5">
           <div className="text-3xl">🗑️</div><div className="font-bold mt-1">تالف / للعمال</div><div className="muted text-xs">سلعة خرجت بدون بيع</div>
@@ -72,6 +75,7 @@ export default async function StockPage({ searchParams }: { searchParams: SP }) 
                 <span className={`rounded-full px-2 py-0.5 text-xs font-bold whitespace-nowrap ${st.cls}`}>{st.label}</span>
               </div>
               <div className="text-2xl font-black num">{formatQty(k, it.qtyBase)}</div>
+              {it.reserveQtyBase > 0 && <div className="text-xs text-amber-800">في المخزن (احتياطي): <b className="num">{formatQty(k, it.reserveQtyBase)}</b></div>}
               {it.minQtyBase > 0 && <div className="muted text-xs">الحد الأدنى: <span className="num">{formatQty(k, it.minQtyBase)}</span></div>}
             </Link>
           );
@@ -88,13 +92,13 @@ export default async function StockPage({ searchParams }: { searchParams: SP }) 
         <p className="muted text-sm my-2">قيمة المخزون الحالي: <Money m={totalValue} /></p>
         <div className="overflow-x-auto">
           <table className="tbl">
-            <thead><tr><th>المادة</th><th>النوع</th><th>الكمية</th><th>متوسط التكلفة</th><th>القيمة</th><th>الاستهلاك/يوم</th><th>يكفي لـ</th></tr></thead>
+            <thead><tr><th>المادة</th><th>النوع</th><th>في المقهى</th><th>في المخزن</th><th>متوسط التكلفة</th><th>القيمة</th><th>الاستهلاك/يوم</th><th>يكفي لـ</th></tr></thead>
             <tbody>
               {rows.map(({ it, avg, dl }) => {
                 const k = it.kind as StockKind;
                 return (
                   <tr key={it.id}>
-                    <td>{it.nameAr}</td><td>{KIND_AR[k]}</td><td className="num">{formatQty(k, it.qtyBase)}</td>
+                    <td>{it.nameAr}</td><td>{KIND_AR[k]}</td><td className="num">{formatQty(k, it.qtyBase)}</td><td className="num">{it.reserveQtyBase ? formatQty(k, it.reserveQtyBase) : "—"}</td>
                     <td className="num">{(Number(it.costPerBase) * (k === "weight" ? 1_000_000 : k === "volume" ? 1000 : 1) / 1000).toFixed(3)} DT/{bigUnitLabel(k)}</td>
                     <td><Money m={Math.max(0, it.qtyBase) * Number(it.costPerBase)} /></td>
                     <td className="num">{avg ? formatQty(k, Math.round(avg)) : "—"}</td>

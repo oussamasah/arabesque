@@ -384,9 +384,12 @@ export async function purchaseInvoiceAction(fd: FormData) {
       if (!it) throw new Error(`السطر ${i + 1}: اختر المادة`);
       if (!qty) throw new Error(`"${it.nameAr}": الكمية مطلوبة`);
       if (!total) throw new Error(`"${it.nameAr}": السعر مطلوب`);
+      const qtyBase = bigToBase(it.kind as StockKind, qty);
+      const cafe = f.str(`cafe_${i}`);
       await recordPurchase(db, {
-        stockItemId: it.id, qtyBase: bigToBase(it.kind as StockKind, qty), totalMillimes: f.money(`total_${i}`),
+        stockItemId: it.id, qtyBase, totalMillimes: f.money(`total_${i}`),
         ts, paidFrom: drawer ? "drawer" : "owner", paidAt: drawer ? ts : null, invoiceRef, note: f.opt("note"),
+        cafeQtyBase: cafe ? bigToBase(it.kind as StockKind, cafe) : qtyBase,
       }, actor);
       n++;
     }
@@ -437,9 +440,12 @@ export async function editPurchaseAction(fd: FormData) {
     const invoiceRef = f.opt("invoiceRef");
     if (drawer && !invoiceRef) throw new Error("دُفع من الدرج: رقم الفاتورة مطلوب");
     await cancelMovement(db, id, "تعديل الشراء", actor);
+    const qtyBase = bigToBase(it.kind as StockKind, f.str("qty", true));
+    const cafe = f.str("cafe");
     await recordPurchase(db, {
-      stockItemId: it.id, qtyBase: bigToBase(it.kind as StockKind, f.str("qty", true)), totalMillimes: f.money("total"),
+      stockItemId: it.id, qtyBase, totalMillimes: f.money("total"),
       ts, paidFrom: drawer ? "drawer" : "owner", paidAt: drawer ? ts : null, invoiceRef, note: f.opt("note"),
+      cafeQtyBase: cafe ? bigToBase(it.kind as StockKind, cafe) : qtyBase,
     }, actor);
     return "/admin/stock/purchase";
   }, "تم تعديل الشراء ✓");
@@ -530,4 +536,17 @@ export async function payWageAction(fd: FormData) {
 
 export async function cancelPaymentAction(fd: FormData) {
   await run(fd, async ({ db, actor, f }) => { await cancelPayment(db, f.int("id"), actor); }, "تم إلغاء الدفعة ✓");
+}
+
+// ---------------------------------------------------------------- reserve (Owner's storage) <-> cafe
+import { returnToReserve, transferToCafe } from "@/server/stock";
+
+export async function transferAction(fd: FormData) {
+  await run(fd, async ({ db, actor, f }) => {
+    const [it] = await db.select().from(stockItems).where(eq(stockItems.id, f.int("stockItemId")));
+    if (!it) throw new Error("مادة غير موجودة");
+    const qty = bigToBase(it.kind as StockKind, f.str("qty", true));
+    if (f.str("dir") === "back") await returnToReserve(db, it.id, qty, f.time("ts"), f.opt("note"), actor);
+    else await transferToCafe(db, it.id, qty, f.time("ts"), f.opt("note"), actor);
+  }, "تم ✓");
 }

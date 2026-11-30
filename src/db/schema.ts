@@ -101,6 +101,8 @@ export const stockItems = pgTable("stock_items", {
   qtyBase: big("qty_base").notNull().default(0),
   costPerBase: numeric("cost_per_base", { precision: 24, scale: 10 }).notNull().default("0"),
   minQtyBase: big("min_qty_base").notNull().default(0),
+  /** quantity kept by the Owner (not handed to the cafe yet); workers and shift counts only see qtyBase */
+  reserveQtyBase: big("reserve_qty_base").notNull().default(0),
   active: boolean("active").notNull().default(true),
   deletedAt: ts("deleted_at"),
 });
@@ -386,3 +388,17 @@ export const wagePayments = pgTable("wage_payments", {
   createdBy: text("created_by"),
   cancelledAt: ts("cancelled_at"),
 });
+
+/** The Owner's reserve (bought but not handed to the cafe): append-only like stock_movements. */
+export const stockReserveMovements = pgTable("stock_reserve_movements", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  ts: ts("ts").notNull(),
+  stockItemId: big("stock_item_id").notNull().references(() => stockItems.id),
+  deltaBase: big("delta_base").notNull(),
+  type: text("type").notNull(), // purchase | transfer | correction
+  refType: text("ref_type"),
+  refId: text("ref_id"),
+  note: text("note"),
+  createdBy: text("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+}, (t) => [index("stock_reserve_item_ts").on(t.stockItemId, t.ts)]);

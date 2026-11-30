@@ -43,7 +43,7 @@ export default async function PrintShift({ searchParams }: { searchParams: Promi
   const openAt = new Map(openings.map((o) => [o.id, o.ts]));
   const remaining = await Promise.all(stockRows.map(async (it) => ({ it, qty: await theoreticalAt(db, it.id, end), init: await theoreticalAt(db, it.id, openAt.get(it.id) ?? begin), counted: openAt.has(it.id) })));
   // movements other than sales explain why start − sold ≠ remaining (purchase, waste, correction ...)
-  const TYPE_AR: Record<string, string> = { purchase: "شراء", waste: "تالف", staff_consumption: "استهلاك العمال", correction: "تسوية", count_adjust: "تصحيح بالجرد" };
+  const TYPE_AR: Record<string, string> = { purchase: "شراء", waste: "تالف", staff_consumption: "استهلاك العمال", correction: "تسوية", count_adjust: "تصحيح بالجرد", transfer: "من/إلى المخزن" };
   const moves = await db.select().from(stockMovements).where(and(gte(stockMovements.ts, begin), lte(stockMovements.ts, end)));
   const cancelled = new Set(moves.filter((m) => m.refType === "cancel").map((m) => Number(m.refId)));
   const explain = new Map<number, string>();

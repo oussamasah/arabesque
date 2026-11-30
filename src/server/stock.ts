@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import {
-  expenses, orderItems, orders, recipeLines, stockCostHistory, stockCounts, stockItems, stockMovements,
+  expenses, orderItems, orders, recipeLines, stockCostHistory, stockCounts, stockItems, stockMovements, stockReserveMovements,
 } from "@/db/schema";
 import type { Exec } from "@/db";
 import { audit, raiseAlert, resolveAlerts } from "./audit";
@@ -10,7 +10,7 @@ import { assertInt, formatDT, roundHalfUp } from "@/lib/money";
 import { addDays, shiftInfo, SHIFT_AR, type Shift } from "@/lib/time";
 import { formatQty, type StockKind } from "@/lib/units";
 
-export type MovementType = "sale" | "void" | "purchase" | "count_adjust" | "waste" | "staff_consumption" | "correction";
+export type MovementType = "sale" | "void" | "purchase" | "count_adjust" | "waste" | "staff_consumption" | "correction" | "transfer";
 
 export async function createStockItem(db: Exec, input: { nameAr: string; kind: StockKind; minQtyBase: number }, actor: string) {
   if (!input.nameAr.trim()) throw new Error("الاسم مطلوب");
@@ -67,6 +67,61 @@ export interface PurchaseInput {
   stockItemId: number; qtyBase: number; totalMillimes: number; ts: Date;
   paidFrom: "drawer" | "owner"; paidAt?: Date | null; invoiceRef?: string | null; note?: string | null;
   opening?: boolean; // opening stock: no expense is created
+  /** part of the purchase handed to the cafe now (default: all); the rest stays in the Owner's reserve */
+  cafeQtyBase?: number;
+}
+
+/** Reserve ledger: append a movement and update the cached reserve quantity. */
+async function applyReserve(db: Exec, m: { ts: Date; stockItemId: number; deltaBase: number; type: string; refType?: string | null; refId?: string | null; note?: string | null; createdBy?: string | null }) {
+  assertInt(m.deltaBase, "delta");
+  const [row] = await db.insert(stockReserveMovements).values({
+    ts: m.ts, stockItemId: m.stockItemId, deltaBase: m.deltaBase, type: m.type, refType: m.refType ?? null, refId: m.refId ?? null, note: m.note ?? null, createdBy: m.createdBy ?? null,
+  }).returning();
+  await db.update(stockItems).set({ reserveQtyBase: sql`${stockItems.reserveQtyBase} + ${m.deltaBase}` }).where(eq(stockItems.id, m.stockItemId));
+  return row;
+}
+
+/** Café stock → Owner's reserve (the part of a purchase not handed to the workers, or a return). */
+export async function moveToReserve(db: Exec, stockItemId: number, qty: number, ts: Date, refType: string, refId: string | null, note: string | null, actor: string) {
+  assertInt(qty, "qty");
+  if (qty <= 0) throw new Error("الكمية يجب أن تكون أكبر من صفر");
+  await applyMovement(db, { ts, stockItemId, deltaBase: -qty, type: "transfer", refType, refId, note: note ?? "إلى المخزن (احتياطي)", createdBy: actor });
+  await applyReserve(db, { ts, stockItemId, deltaBase: qty, type: refType === "purchase_reserve" ? "purchase" : "transfer", refType, refId, note, createdBy: actor });
+}
+
+/** Owner's reserve → café: what the workers can use. */
+export async function transferToCafe(db: Exec, stockItemId: number, qty: number, ts: Date, note: string | null, actor: string) {
+  assertInt(qty, "qty");
+  if (qty <= 0) throw new Error("الكمية يجب أن تكون أكبر من صفر");
+  const [it] = await db.select().from(stockItems).where(eq(stockItems.id, stockItemId));
+  if (!it) throw new Error("مادة غير موجودة");
+  if (it.reserveQtyBase < qty) throw new Error(`المخزن لا يكفي: المتوفر ${formatQty(it.kind as StockKind, it.reserveQtyBase)}`);
+  await applyReserve(db, { ts, stockItemId, deltaBase: -qty, type: "transfer", refType: "to_cafe", note, createdBy: actor });
+  await applyMovement(db, { ts, stockItemId, deltaBase: qty, type: "transfer", refType: "to_cafe", note: note ?? "تسليم من المخزن", createdBy: actor });
+  await audit(db, actor, "stock.transfer_to_cafe", "stock_item", stockItemId, { reserve: it.reserveQtyBase, cafe: it.qtyBase }, { qty });
+  await checkStockAlerts(db, [stockItemId]);
+}
+
+/** Café → reserve (a return, e.g. too much was handed over). */
+export async function returnToReserve(db: Exec, stockItemId: number, qty: number, ts: Date, note: string | null, actor: string) {
+  const [it] = await db.select().from(stockItems).where(eq(stockItems.id, stockItemId));
+  if (!it) throw new Error("مادة غير موجودة");
+  if (it.qtyBase < qty) throw new Error(`المقهى لا يملك هذه الكمية: المتوفر ${formatQty(it.kind as StockKind, it.qtyBase)}`);
+  await moveToReserve(db, stockItemId, qty, ts, "to_reserve", null, note ?? "إرجاع إلى المخزن", actor);
+  await audit(db, actor, "stock.return_to_reserve", "stock_item", stockItemId, { reserve: it.reserveQtyBase, cafe: it.qtyBase }, { qty });
+  await checkStockAlerts(db, [stockItemId]);
+}
+
+/** Undo the reserve part of a purchase (used when the purchase is cancelled / edited). */
+export async function undoPurchaseReserve(db: Exec, purchaseMovementId: number, actor: string) {
+  const parts = await db.select().from(stockMovements).where(and(eq(stockMovements.refType, "purchase_reserve"), eq(stockMovements.refId, String(purchaseMovementId))));
+  for (const t of parts) {
+    const q = -t.deltaBase;
+    const [it] = await db.select().from(stockItems).where(eq(stockItems.id, t.stockItemId));
+    if (it.reserveQtyBase < q) throw new Error("سُلّم جزء من هذا الشراء للمقهى بعد تسجيله، فلا يمكن إلغاؤه أو تعديله. أعد الكمية إلى المخزن أولاً.");
+    await applyMovement(db, { ts: t.ts, stockItemId: t.stockItemId, deltaBase: q, type: "correction", refType: "cancel_reserve", refId: String(t.id), note: "إلغاء الجزء المحفوظ في المخزن", createdBy: actor });
+    await applyReserve(db, { ts: t.ts, stockItemId: t.stockItemId, deltaBase: -q, type: "correction", refType: "cancel_reserve", refId: String(t.id), note: "إلغاء شراء", createdBy: actor });
+  }
 }
 
 /** Spec §7.3 — purchase: stock +, weighted average cost (max(old,0)), cost history, auto variable expense. */
@@ -77,13 +132,16 @@ export async function recordPurchase(db: Exec, p: PurchaseInput, actor: string) 
   if (!p.opening && p.paidFrom === "drawer" && !p.invoiceRef?.trim()) throw new Error("مصروف من الدرج يجب أن يطابق فاتورة شراء (رقم الفاتورة مطلوب)");
   const [item] = await db.select().from(stockItems).where(eq(stockItems.id, p.stockItemId));
   if (!item) throw new Error("مادة غير موجودة");
-  const oldQty = Math.max(item.qtyBase, 0);
+  const oldQty = Math.max(item.qtyBase, 0) + Math.max(item.reserveQtyBase, 0);
   const oldCost = Number(item.costPerBase);
   const newCost = (oldQty * oldCost + p.totalMillimes) / (oldQty + p.qtyBase);
   const mv = await applyMovement(db, {
     ts: p.ts, stockItemId: p.stockItemId, deltaBase: p.qtyBase, type: "purchase",
     refType: p.opening ? "opening" : "purchase", note: p.note ?? null, createdBy: actor,
   });
+  const cafeQty = p.cafeQtyBase ?? p.qtyBase;
+  if (!Number.isInteger(cafeQty) || cafeQty < 0 || cafeQty > p.qtyBase) throw new Error("الكمية المسلّمة للمقهى غير صالحة");
+  if (p.qtyBase - cafeQty > 0 && !p.opening) await moveToReserve(db, p.stockItemId, p.qtyBase - cafeQty, p.ts, "purchase_reserve", String(mv.id), null, actor);
   await db.update(stockItems).set({ costPerBase: newCost.toFixed(10) }).where(eq(stockItems.id, p.stockItemId));
   await db.insert(stockCostHistory).values({ stockItemId: p.stockItemId, costPerBase: newCost.toFixed(10), effectiveFrom: p.ts, purchaseMovementId: mv.id });
   let expenseId: number | null = null;
@@ -267,10 +325,11 @@ export async function checkStockAlerts(db: Exec, itemIds?: number[], now = new D
     const kind = it.kind as StockKind;
     const kNeg = `negative_stock:${it.id}`, kLow = `low_stock:${it.id}`, kRun = `stock_running_out:${it.id}`;
     // one clear alert per item: finished (<= 0) > low; "running out" only while there is still stock and a real consumption
-    if (it.qtyBase < 0) await raiseAlert(db, { severity: "warn", type: "negative_stock", dedupeKey: kNeg, message: `نفد "${it.nameAr}" والرصيد في النظام سالب (${formatQty(kind, it.qtyBase)}): سجّل الشراء أو أجرِ جرداً` });
+    if (it.qtyBase < 0) await raiseAlert(db, { severity: "warn", type: "negative_stock", dedupeKey: kNeg, message: `نفد "${it.nameAr}" والرصيد في النظام سالب (${formatQty(kind, it.qtyBase)}): ${it.reserveQtyBase > 0 ? "سلّم من المخزن أو أجرِ جرداً" : "سجّل الشراء أو أجرِ جرداً"}` });
     else await resolveAlerts(db, kNeg);
     if (it.qtyBase >= 0 && it.minQtyBase > 0 && it.qtyBase < it.minQtyBase) {
-      await raiseAlert(db, { severity: "warn", type: "low_stock", dedupeKey: kLow, message: it.qtyBase === 0 ? `نفد "${it.nameAr}" (0) — يجب الشراء` : `"${it.nameAr}" قارب على النفاد: ${formatQty(kind, it.qtyBase)} (الحد الأدنى ${formatQty(kind, it.minQtyBase)})` });
+      const inReserve = it.reserveQtyBase > 0 ? ` — في المخزن ${formatQty(kind, it.reserveQtyBase)}: سلّم كمية للمقهى` : " — يجب الشراء";
+      await raiseAlert(db, { severity: "warn", type: "low_stock", dedupeKey: kLow, message: it.qtyBase === 0 ? `نفد "${it.nameAr}" في المقهى (0)${inReserve}` : `"${it.nameAr}" قارب على النفاد في المقهى: ${formatQty(kind, it.qtyBase)} (الحد الأدنى ${formatQty(kind, it.minQtyBase)})${inReserve}` });
     } else await resolveAlerts(db, kLow);
     const avg = await avgDailyConsumption(db, it.id, s.consumption_window_days, now);
     const dl = it.qtyBase > 0 && avg > 0 ? daysLeft(it.qtyBase, avg) : null;

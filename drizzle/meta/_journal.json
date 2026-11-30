@@ -43,6 +43,13 @@
       "when": 1795600000000,
       "tag": "0005_wages",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795700000000,
+      "tag": "0006_reserve",
+      "breakpoints": true
     }
   ]
 }
