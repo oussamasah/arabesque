@@ -402,3 +402,16 @@ export const stockReserveMovements = pgTable("stock_reserve_movements", {
   createdBy: text("created_by"),
   createdAt: ts("created_at").notNull().defaultNow(),
 }, (t) => [index("stock_reserve_item_ts").on(t.stockItemId, t.ts)]);
+
+/** Money taken out of the cash drawer by the owner (bank, purchases, personal) — or a signed adjustment after counting. */
+export const drawerWithdrawals = pgTable("drawer_withdrawals", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  ts: ts("ts").notNull(),
+  businessDay: date("business_day", { mode: "string" }).notNull(),
+  amountMillimes: big("amount_millimes").notNull(), // positive = taken out; negative only for an adjustment that adds money
+  reason: text("reason").notNull(), // bank | purchase | owner | fixed | other | adjustment
+  note: text("note"),
+  createdBy: text("created_by"),
+  cancelledAt: ts("cancelled_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});

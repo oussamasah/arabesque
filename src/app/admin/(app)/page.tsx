@@ -3,7 +3,8 @@ import { after } from "next/server";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
 import { alerts, devices } from "@/db/schema";
-import { cashPosition, profitSummary, shiftRows, type ProfitSummary } from "@/server/finance";
+import { profitSummary, shiftRows, type ProfitSummary } from "@/server/finance";
+import { drawerBalance } from "@/server/drawer";
 import { runPeriodicChecks } from "@/server/checks";
 import { getSettings } from "@/server/settings";
 import { Flash, Money, PageTitle, RiskDot, Stat, type SP } from "@/admin/ui";
@@ -71,7 +72,7 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
     profitSummary(db, monthStart(today), monthEnd(today) < today ? monthEnd(today) : today),
   ]);
   const rows = await shiftRows(db, addDays(today, -1), today);
-  const cash = await cashPosition(db);
+  const dr = await drawerBalance(db);
   const open = await db.select().from(alerts).where(and(isNull(alerts.acknowledgedAt), isNull(alerts.resolvedAt))).orderBy(desc(alerts.ts)).limit(12);
   const devs = await db.select().from(devices).where(eq(devices.status, "active"));
   return (
@@ -83,10 +84,10 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
       </PageTitle>
       <section className="card mb-5 border-2 border-[var(--brand)]">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="h2">💵 كم عندي نقداً الآن؟ <span className="muted text-sm font-normal">(المقبوض − المصروف فعلاً، منذ {cash.since ?? "—"})</span></h2>
-          <div className={`text-3xl font-black ${cash.net >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={cash.net} /></div>
+          <h2 className="h2">💵 كم يجب أن يكون في الدرج الآن؟ <span className="muted text-sm font-normal">(مجموع كاش الشيفتات − ما خرج)</span></h2>
+          <div className={`text-3xl font-black ${dr.expected >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={dr.expected} /></div>
         </div>
-        <p className="muted text-sm mt-1">مقبوض <Money m={cash.totalIn} /> − مشتريات <Money m={cash.purchases} /> − مصاريف أخرى <Money m={cash.otherExpenses} /> − أجور وتسبقات مدفوعة <Money m={cash.wagesPaid + cash.advances} /> · <Link className="underline" href="/admin/stats">التفاصيل</Link></p>
+        <p className="muted text-sm mt-1">عدّ الدرج وطابقه أو سجّل ما سحبتَه منه: <Link className="underline font-bold" href="/admin/drawer">صفحة الدرج</Link></p>
       </section>
       <Summary rows={[{ title: "اليوم", s: d }, { title: "هذا الأسبوع", s: w }, { title: "هذا الشهر", s: m }]} />
       <details className="mb-5">

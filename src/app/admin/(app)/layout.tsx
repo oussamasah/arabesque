@@ -14,6 +14,7 @@ const NAV: [string, string][] = [
   ["/admin/products", "المنتجات والوصفات"],
   ["/admin/stock", "المخزون والجرد"],
   ["/admin/shifts", "الشيفتات والكاش"],
+  ["/admin/drawer", "الدرج (النقد)"],
   ["/admin/tickets", "التذاكر"],
   ["/admin/customers", "الكريدي والزبائن"],
   ["/admin/expenses", "المصاريف"],

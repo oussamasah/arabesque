@@ -1,5 +1,6 @@
 import { getDb } from "@/db";
-import { cashPosition, creditAging, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
+import { creditAging, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
+import { drawerBalance } from "@/server/drawer";
 import { getSettings } from "@/server/settings";
 import { Money, PageTitle, RangeForm, Stat, one, type SP } from "@/admin/ui";
 import { monthStart, shiftInfo } from "@/lib/time";
@@ -14,7 +15,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
   const from = one(sp.from) || monthStart(today);
   const to = one(sp.to) || today;
   const [sum, prods, hours, workers, credit, cash] = await Promise.all([
-    profitSummary(db, from, to), productStats(db, from, to), salesByHour(db, from, to), workerStats(db, from, to), creditAging(db, today), cashPosition(db),
+    profitSummary(db, from, to), productStats(db, from, to), salesByHour(db, from, to), workerStats(db, from, to), creditAging(db, today), drawerBalance(db),
   ]);
   const maxH = Math.max(1, ...hours.map((h) => h.orders));
   const best = prods.filter((p) => p.units > 0).slice(0, 5);
@@ -32,22 +33,9 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
         ))}
       </div>
       <section className="card mb-4 border-2 border-[var(--brand)]">
-        <h2 className="h2 mb-1">💵 كم عندي نقداً الآن؟ <span className="muted text-sm font-normal">(منذ أول مبيعات {cash.since ?? "—"})</span></h2>
-        <div className={`text-3xl font-black mb-2 ${cash.net >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={cash.net} /></div>
-        <div className="grid sm:grid-cols-2 gap-x-6 text-sm">
-          <dl className="space-y-1">
-            <div className="flex justify-between"><dt>＋ مبيعات كاش</dt><dd className="num"><Money m={cash.salesCash} /></dd></div>
-            <div className="flex justify-between"><dt>＋ سداد كريدي</dt><dd className="num"><Money m={cash.creditRepayments} /></dd></div>
-            <div className="flex justify-between font-bold border-t pt-1"><dt>المقبوض</dt><dd className="num"><Money m={cash.totalIn} /></dd></div>
-          </dl>
-          <dl className="space-y-1">
-            <div className="flex justify-between"><dt>− مشتريات</dt><dd className="num"><Money m={cash.purchases} /></dd></div>
-            <div className="flex justify-between"><dt>− مصاريف أخرى</dt><dd className="num"><Money m={cash.otherExpenses} /></dd></div>
-            <div className="flex justify-between"><dt>− أجور مدفوعة + تسبقات</dt><dd className="num"><Money m={cash.wagesPaid + cash.advances} /></dd></div>
-            <div className="flex justify-between font-bold border-t pt-1"><dt>المصروف فعلاً</dt><dd className="num"><Money m={cash.totalOut} /></dd></div>
-          </dl>
-        </div>
-        <p className="muted text-xs mt-2">تقدير من السجلات: لا يشمل مالاً كان معك قبل بدء النظام، ولا الإيجار والفواتير الثابتة التي لم تُسجَّل كمصروف مدفوع، ولا أجور لم تُدفع بعد. للتأكد: عدّ الدرج فعلياً من صفحة «الشيفتات والكاش».</p>
+        <h2 className="h2 mb-1">💵 المتوقع في الدرج الآن <span className="muted text-sm font-normal">(منذ {cash.since ?? "—"})</span></h2>
+        <div className={`text-3xl font-black ${cash.expected >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={cash.expected} /></div>
+        <p className="muted text-sm mt-1">مقبوض <Money m={cash.totalIn} /> − خرج من الدرج <Money m={cash.totalOut} /> · <a className="underline font-bold" href="/admin/drawer">عدّ الدرج وطابقه</a></p>
       </section>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">

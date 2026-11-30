@@ -550,3 +550,18 @@ export async function transferAction(fd: FormData) {
     else await transferToCafe(db, it.id, qty, f.time("ts"), f.opt("note"), actor);
   }, "تم ✓");
 }
+
+// ---------------------------------------------------------------- cash drawer
+import { addWithdrawal, cancelWithdrawal, settleDrawer } from "@/server/drawer";
+
+export async function withdrawAction(fd: FormData) {
+  await run(fd, async ({ db, actor, f }) => { await addWithdrawal(db, f.money("amount"), f.str("reason", true), f.str("ts") ? f.time("ts") : new Date(), f.opt("note"), actor); }, "تم تسجيل السحب ✓");
+}
+
+export async function settleDrawerAction(fd: FormData) {
+  await run(fd, async ({ db, actor, f }) => { await settleDrawer(db, f.money("counted"), f.opt("note"), actor); }, "تمت التسوية ✓ الدرج مطابق الآن");
+}
+
+export async function cancelWithdrawalAction(fd: FormData) {
+  await run(fd, async ({ db, actor, f }) => { await cancelWithdrawal(db, f.int("id"), actor); }, "تم الإلغاء ✓");
+}
