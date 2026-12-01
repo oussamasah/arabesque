@@ -27,6 +27,8 @@ export interface DeviceConfig {
   /** pay-later orders of this device still open on the server */
   open_orders?: string[];
   /** open pay-later orders entered or corrected by the Owner (not in this tablet's local log) */
+  /** orders entered or corrected by the Owner in the last 2 days (shown in the shift list when they fall in the shift) */
+  owner_orders?: { id: string; label: string; table_ref: string | null; ts: number; payment: "cash" | "ticket" | "later"; items: { product_id: number; qty: number }[] }[];
   open_order_details?: { id: string; label: string; table_ref: string | null; ts: number; items: { product_id: number; qty: number }[] }[];
   config_version: string;
   server_time: number;
@@ -224,6 +226,8 @@ export interface ShiftOrder {
   items: { product_id: number; qty: number }[];
   table_ref?: string;
   payment: "cash" | "ticket" | "later";
+  /** server label for orders entered/corrected by the Owner (e.g. ADM-0003) */
+  label?: string;
   /** for "later": how it was settled (locally on this tablet, in this shift or after) */
   paid?: { payment: "cash" | "ticket"; at: number };
 }
@@ -234,7 +238,7 @@ export interface ShiftPayment { order_id: string; payment: "cash" | "ticket"; at
  * Orders recorded on this tablet since `since` (start of the current shift) and payments taken in this shift
  * for orders of a previous shift. Orders deleted by the Owner and rejected events are left out.
  */
-export async function listShiftActivity(since: number, voided: string[] = [], details: DeviceConfig["open_order_details"] = []) {
+export async function listShiftActivity(since: number, voided: string[] = [], details: DeviceConfig["open_order_details"] = [], ownerOrders: DeviceConfig["owner_orders"] = []) {
   const db = await posDb();
   const deviceId = await db.get("meta", "device_id");
   const all = (await db.getAll("events")).filter((e) => e.envelope.device_id === deviceId && e.status !== "rejected");
@@ -242,7 +246,10 @@ export async function listShiftActivity(since: number, voided: string[] = [], de
   const creates = new Map(all.filter((e) => e.envelope.type === "order.create").map((e) => [e.client_event_id, e]));
   const pays = all.filter((e) => e.envelope.type === "order.pay");
   const payOf = new Map(pays.map((e) => [(e.envelope.payload as OrderPayPayload).order_id, e]));
-  const orders: ShiftOrder[] = [...creates.values()]
+  const fromOwner: ShiftOrder[] = ownerOrders
+    .filter((o) => o.ts >= since && !gone.has(o.id) && !creates.has(o.id))
+    .map((o) => ({ id: o.id, seq: 0, created_at: o.ts, items: o.items, table_ref: o.table_ref ?? undefined, payment: o.payment, label: o.label }));
+  const fromTablet: ShiftOrder[] = [...creates.values()]
     .filter((e) => e.created_at >= since && !gone.has(e.client_event_id))
     .sort((a, b) => b.seq - a.seq)
     .map((e) => {
@@ -253,6 +260,7 @@ export async function listShiftActivity(since: number, voided: string[] = [], de
         ...(pe ? { paid: { payment: (pe.envelope.payload as OrderPayPayload).payment, at: pe.created_at } } : {}),
       } as ShiftOrder;
     });
+  const orders = [...fromOwner, ...fromTablet].sort((a, b) => b.created_at - a.created_at);
   const payments: ShiftPayment[] = pays
     .filter((e) => e.created_at >= since)
     .map((e) => {

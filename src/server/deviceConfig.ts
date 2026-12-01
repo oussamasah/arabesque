@@ -41,6 +41,16 @@ export async function buildDeviceConfig(db: Exec, dev: typeof devices.$inferSele
   const totals = withPrices ? await db.select({ id: orders.id, total: orders.totalMillimes }).from(orders).where(and(
     eq(orders.deviceId, dev.id), ne(orders.status, "void"), gte(orders.effectiveTs, new Date(now.getTime() - 2 * 86_400_000)),
   )) : [];
+  // orders entered or corrected by the Owner (no device) in the last 2 days: the tablet's own log does not know them,
+  // so they are sent to appear in the shift list (the replaced original is hidden through void_orders)
+  const ownerOrders = await db.select({
+    id: orders.id, label: orders.orderLabel, table_ref: orders.tableRef, ts: orders.effectiveTs, pay: orders.paymentType, total: orders.totalMillimes,
+  }).from(orders).where(and(
+    isNull(orders.deviceId), ne(orders.status, "void"), ne(orders.paymentType, "loss"),
+    gte(orders.effectiveTs, new Date(now.getTime() - 2 * 86_400_000)),
+  ));
+  const ownerLines = ownerOrders.length ? await db.select({ orderId: orderItems.orderId, product_id: orderItems.productId, qty: orderItems.qty })
+    .from(orderItems).where(inArray(orderItems.orderId, ownerOrders.map((o) => o.id))) : [];
   // products whose ingredients are not enough for one more unit (the names of the missing items only; never quantities)
   const items = await db.select({ id: stockItems.id, name: stockItems.nameAr, qty: stockItems.qtyBase }).from(stockItems);
   const unavailable: Record<string, string> = {};
@@ -59,10 +69,15 @@ export async function buildDeviceConfig(db: Exec, dev: typeof devices.$inferSele
     materials: (await db.select({ id: stockItems.id, name_ar: stockItems.nameAr, kind: stockItems.kind }).from(stockItems)
       .where(and(eq(stockItems.active, true), isNull(stockItems.deletedAt))).orderBy(asc(stockItems.nameAr)))
       .map((m) => ({ id: m.id, name_ar: m.name_ar, unit: bigUnitLabel(m.kind as StockKind) })),
-    ...(withPrices ? { order_totals: Object.fromEntries([...totals, ...open].map((t) => [t.id, t.total])) } : {}),
+    ...(withPrices ? { order_totals: Object.fromEntries([...totals, ...open, ...ownerOrders].map((t) => [t.id, t.total])) } : {}),
     void_orders: voided.map((v) => v.id),
     settings: { morning_start_hour: s.morning_start_hour, evening_start_hour: s.evening_start_hour },
     valid_tickets: await validTicketHashes(db),
+    owner_orders: ownerOrders.map((o) => ({
+      id: o.id, label: o.label, table_ref: o.table_ref, ts: o.ts.getTime(),
+      payment: o.pay === "pending" ? "later" : o.pay === "ticket" ? "ticket" : "cash",
+      items: ownerLines.filter((l) => l.orderId === o.id).map((l) => ({ product_id: l.product_id, qty: l.qty })),
+    })),
     open_orders: open.map((o) => o.id),
     open_order_details: open.filter((o) => o.deviceId === null).map((o) => ({
       id: o.id, label: o.label, table_ref: o.table_ref, ts: o.ts.getTime(),

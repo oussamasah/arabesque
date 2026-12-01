@@ -167,7 +167,7 @@ export default function PosApp() {
   const refreshShift = useCallback(async () => {
     if (!config) return;
     const sh = currentShift(config.settings);
-    try { setShiftData({ ...(await listShiftActivity(sh.start, config.void_orders, config.open_order_details)), ...sh }); } catch { /* ignore */ }
+    try { setShiftData({ ...(await listShiftActivity(sh.start, config.void_orders, config.open_order_details, config.owner_orders)), ...sh }); } catch { /* ignore */ }
   }, [config]);
   useEffect(() => {
     if (step !== "shift") return;
@@ -719,7 +719,7 @@ function ShiftScreen({ data, unpaidIds, showPrices, totalOf, nameOf, labelOf, on
                 return (
                   <tr key={o.id} className="border-b align-top">
                     <td className="p-2 text-gray-500 whitespace-nowrap" dir="ltr">{hhmm(o.created_at)}</td>
-                    <td className="p-2 font-bold whitespace-nowrap">{o.table_ref || labelOf(o.seq)}</td>
+                    <td className="p-2 font-bold whitespace-nowrap">{o.table_ref || o.label || labelOf(o.seq)}</td>
                     <td className="p-2">{itemsText(o.items)}</td>
                     <td className="p-2 whitespace-nowrap"><span className={`rounded-full px-3 py-0.5 text-lg font-bold ${st.cls}`}>{st.text}</span></td>
                     {showPrices && <td className="p-2 font-black whitespace-nowrap" dir="ltr">{dt(totalOf(o.id, o.items))}</td>}
