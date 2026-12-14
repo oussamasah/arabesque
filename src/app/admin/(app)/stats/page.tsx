@@ -50,31 +50,34 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
         <h2 className="h2 mb-2">📅 الحصيلة الشهرية <span className="muted text-sm font-normal">(حتى يوم أمس)</span></h2>
         {months.length === 0 ? <p className="muted">لا توجد بيانات بعد.</p> : (
           <table className="tbl">
-            <thead><tr><th>الشهر</th><th>أيام</th><th>كاش صباحية</th><th>كاش مسائية</th><th>مجموع الكاش</th><th>مصاريف</th><th>ثابتة</th><th>الأجور</th><th>المتبقي (الربح)</th></tr></thead>
+            <thead><tr><th>الشهر</th><th>أيام</th><th>طلبات</th><th>كاش صباحية</th><th>كاش مسائية</th><th>سداد كريدي</th><th>مجموع الكاش</th><th>متوسط/يوم</th><th>مشتريات</th><th>مصاريف أخرى</th><th>الأجور</th><th>المتبقي (كاش)</th><th>مواد مستهلكة</th><th>الربح (حسب الاستهلاك)</th></tr></thead>
             <tbody>
               {months.map((r) => (
                 <tr key={r.month}>
-                  <td className="font-semibold num">{r.month}</td><td className="num">{r.days}</td>
-                  <td><Money m={r.morning} /></td><td><Money m={r.evening} /></td>
-                  <td className="font-bold"><Money m={r.totalCash} /></td>
-                  <td><Money m={r.expenses} /></td><td><Money m={r.fixed} /></td><td><Money m={r.wages} /></td>
+                  <td className="font-semibold num">{r.month}</td><td className="num">{r.days}</td><td className="num">{r.orders}</td>
+                  <td><Money m={r.morning} /></td><td><Money m={r.evening} /></td><td><Money m={r.repayments} /></td>
+                  <td className="font-bold"><Money m={r.totalCash} /></td><td><Money m={r.avgPerDay} /></td>
+                  <td><Money m={r.purchases} /></td><td><Money m={r.otherVariable} /></td><td><Money m={r.wages} /></td>
                   <td className={`font-black ${r.remaining >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={r.remaining} /></td>
+                  <td><Money m={r.cogs} /></td>
+                  <td className={`font-black ${r.profitConsumption >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={r.profitConsumption} /></td>
                 </tr>
               ))}
               {months.length > 1 && (() => {
-                const t = months.reduce((a, r) => ({ morning: a.morning + r.morning, evening: a.evening + r.evening, totalCash: a.totalCash + r.totalCash, expenses: a.expenses + r.expenses, fixed: a.fixed + r.fixed, wages: a.wages + r.wages, remaining: a.remaining + r.remaining, days: a.days + r.days }),
-                  { morning: 0, evening: 0, totalCash: 0, expenses: 0, fixed: 0, wages: 0, remaining: 0, days: 0 });
+                const k = ["days", "orders", "morning", "evening", "repayments", "totalCash", "purchases", "otherVariable", "wages", "remaining", "cogs", "profitConsumption"] as const;
+                const t = Object.fromEntries(k.map((x) => [x, months.reduce((a, r) => a + r[x], 0)])) as Record<(typeof k)[number], number>;
                 return (
                   <tr className="bg-gray-50 font-bold">
-                    <td>المجموع</td><td className="num">{t.days}</td><td><Money m={t.morning} /></td><td><Money m={t.evening} /></td><td><Money m={t.totalCash} /></td>
-                    <td><Money m={t.expenses} /></td><td><Money m={t.fixed} /></td><td><Money m={t.wages} /></td><td><Money m={t.remaining} /></td>
+                    <td>المجموع</td><td className="num">{t.days}</td><td className="num">{t.orders}</td><td><Money m={t.morning} /></td><td><Money m={t.evening} /></td><td><Money m={t.repayments} /></td>
+                    <td><Money m={t.totalCash} /></td><td><Money m={Math.round(t.totalCash / Math.max(1, t.days))} /></td><td><Money m={t.purchases} /></td><td><Money m={t.otherVariable} /></td><td><Money m={t.wages} /></td>
+                    <td><Money m={t.remaining} /></td><td><Money m={t.cogs} /></td><td><Money m={t.profitConsumption} /></td>
                   </tr>
                 );
               })()}
             </tbody>
           </table>
         )}
-        <p className="muted text-xs mt-2">المتبقي = مجموع الكاش (مبيعات الصباح + المساء + سداد الكريدي) − المصاريف (مشتريات وغيرها) − الثابتة (موزعة على الأيام) − الأجور (مستحقة يومياً). المشتريات تُحسب عند الشراء، فقد يكون الشهر الأول أقل من الحقيقة إذا اشتريت مخزوناً كبيراً.</p>
+        <p className="muted text-xs mt-2">بدون المصاريف الثابتة (الإيجار وغيره). المتبقي (كاش) = مجموع الكاش − المشتريات − المصاريف الأخرى − الأجور. الربح (حسب الاستهلاك) يستعمل المواد المستهلكة فعلاً بدل المشتريات، فهو أدق إذا اشتريت مخزوناً كبيراً.</p>
       </section>
 
       <section className="card overflow-x-auto mb-5">

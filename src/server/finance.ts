@@ -200,7 +200,8 @@ export async function profitSummary(db: Exec, from: string, to: string): Promise
 export interface MonthRow {
   month: string; from: string; to: string; days: number;
   morning: number; evening: number; repayments: number; totalCash: number;
-  expenses: number; fixed: number; wages: number; remaining: number;
+  purchases: number; otherVariable: number; wages: number; remaining: number;
+  orders: number; avgPerDay: number; cogs: number; profitConsumption: number;
 }
 
 /** Month by month, up to `upTo` (yesterday): cash taken per shift, what went out, and what is left. */
@@ -221,10 +222,13 @@ export async function monthlyTable(db: Exec, upTo: string): Promise<MonthRow[]> 
     const morning = byShift.filter((r) => r.m === month && r.shift === "morning").reduce((a, r) => a + Number(r.t), 0);
     const evening = byShift.filter((r) => r.m === month && r.shift === "evening").reduce((a, r) => a + Number(r.t), 0);
     const totalCash = morning + evening + sum.creditRepayments;
-    const expenses = sum.purchases + sum.otherVariable;
+    const days = eachDay(from, to).length;
     rows.push({
-      month, from, to, days: eachDay(from, to).length, morning, evening, repayments: sum.creditRepayments, totalCash,
-      expenses, fixed: sum.fixedProrated, wages: sum.wages, remaining: totalCash - expenses - sum.fixedProrated - sum.wages,
+      month, from, to, days, morning, evening, repayments: sum.creditRepayments, totalCash,
+      purchases: sum.purchases, otherVariable: sum.otherVariable, wages: sum.wages,
+      remaining: totalCash - sum.purchases - sum.otherVariable - sum.wages,
+      orders: sum.ordersCount, avgPerDay: Math.round(totalCash / days), cogs: sum.cogs,
+      profitConsumption: totalCash - sum.cogs - sum.otherVariable - sum.wages,
     });
     from = addDays(monthEnd(from), 1);
   }
