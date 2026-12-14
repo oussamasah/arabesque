@@ -60,17 +60,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
     const upTo = url.searchParams.get("to") ?? addDays(shiftInfo(new Date(), st.morning_start_hour, st.evening_start_hour).businessDay, -1);
     const all = await monthlyReport(db, upTo, url.searchParams.get("from") ?? undefined);
     const n = (m: number) => Math.round(m) / 1000;
-    const head = ["الشهر", "أيام", "كاش صباحية", "كاش مسائية", "سداد كريدي", "ما أنتجنا (المجموع)", "مواد أساسية", "الأجور", "ثابتة (إيجار، STEG، SONEDE، CNSS…)", "ما صرفنا", "الربح / الخسارة"];
-    const line = (r: (typeof all)[number]) => [r.month, r.days, n(r.morning), n(r.evening), n(r.repayments), n(r.totalCash), n(r.materials), n(r.wages), n(r.fixedTotal), n(r.spent), n(r.profit)];
+    const head = ["الشهر", "أيام", "كاش صباحية", "كاش مسائية", "سداد كريدي", "ما أنتجنا (المجموع)", "مواد أساسية", "الأجور", "ما صرفنا قبل الثابتة", "الربح / الخسارة قبل الثابتة", "ثابتة (إيجار، STEG، SONEDE، CNSS…)", "ما صرفنا بعد الثابتة", "الربح / الخسارة بعد الثابتة"];
+    const line = (r: (typeof all)[number]) => [r.month, r.days, n(r.morning), n(r.evening), n(r.repayments), n(r.totalCash), n(r.materials), n(r.wages), n(r.spentBefore), n(r.profitBefore), n(r.fixedTotal), n(r.spent), n(r.profit)];
     const sheet1: (string | number)[][] = [head, ...all.map(line)];
     if (all.length > 1) {
       const t = (f: (r: (typeof all)[number]) => number) => n(all.reduce((a, r) => a + f(r), 0));
-      sheet1.push(["المجموع", all.reduce((a, r) => a + r.days, 0), t((r) => r.morning), t((r) => r.evening), t((r) => r.repayments), t((r) => r.totalCash), t((r) => r.materials), t((r) => r.wages), t((r) => r.fixedTotal), t((r) => r.spent), t((r) => r.profit)]);
+      sheet1.push(["المجموع", all.reduce((a, r) => a + r.days, 0), t((r) => r.morning), t((r) => r.evening), t((r) => r.repayments), t((r) => r.totalCash), t((r) => r.materials), t((r) => r.wages), t((r) => r.spentBefore), t((r) => r.profitBefore), t((r) => r.fixedTotal), t((r) => r.spent), t((r) => r.profit)]);
     }
     const det = (await expenseDetail(db, all)).filter((d) => d.group === "purchase" || d.group === "other");
     const sheet2: (string | number)[][] = [["المادة", ...all.map((r) => r.month), "المجموع"], ...det.map((d) => [d.name, ...all.map((r) => n(d.byMonth[r.month] ?? 0)), n(d.total)])];
     const file = buildXlsx([
-      { name: "الحصيلة", rows: sheet1, boldRows: [0, ...(all.length > 1 ? [sheet1.length - 1] : [])], widths: [12, 8, 14, 14, 14, 18, 16, 14, 24, 14, 16] },
+      { name: "الحصيلة", rows: sheet1, boldRows: [0, ...(all.length > 1 ? [sheet1.length - 1] : [])], widths: [12, 8, 14, 14, 14, 18, 16, 14, 18, 22, 24, 18, 20] },
       { name: "تفاصيل المواد", rows: sheet2, widths: [26, ...all.map(() => 14), 14] },
     ]);
     await audit(db, admin.email, "export.xlsx", "export", kind, null, { from, to: upTo });

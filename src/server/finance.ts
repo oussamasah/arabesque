@@ -268,6 +268,10 @@ export interface MonthReport extends MonthRow {
   steg: number; sonede: number; cafe: number; materials: number; otherFixed: number;
   /** STEG + SONEDE + the combined fixed charges (rent, CNSS…) */
   fixedTotal: number;
+  /** materials + wages (before fixed charges) */
+  spentBefore: number;
+  /** total cash − spentBefore */
+  profitBefore: number;
   /** materials + wages + fixedTotal */
   spent: number;
   /** what we made: total cash − spent */
@@ -291,7 +295,7 @@ export async function monthlyReport(db: Exec, upTo: string, fromDay?: string): P
     const otherFixed = pick((d) => d.group === "fixed" && !isSteg(d.name) && !isSonede(d.name));
     const fixedTotal = steg + sonede + otherFixed;
     const spent = materials + r.wages + fixedTotal;
-    return { ...r, steg, sonede, cafe, materials, otherFixed, remaining: r.totalCash - steg - sonede - r.wages - materials, fixedTotal, spent, profit: r.totalCash - spent };
+    return { ...r, steg, sonede, cafe, materials, otherFixed, remaining: r.totalCash - steg - sonede - r.wages - materials, fixedTotal, spentBefore: materials + r.wages, profitBefore: r.totalCash - materials - r.wages, spent, profit: r.totalCash - spent };
   });
 }
 

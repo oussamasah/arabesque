@@ -53,20 +53,21 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
       <section className="card overflow-x-auto mb-5">
         <h2 className="h2 mb-2">📅 الحصيلة الشهرية <span className="muted text-sm font-normal">{one(sp.from) || one(sp.to) ? `(${one(sp.from) || "البداية"} → ${one(sp.to) || "أمس"})` : "(حتى يوم أمس)"}</span></h2>
         {months.length === 0 ? <p className="muted">لا توجد بيانات بعد.</p> : (() => {
-          const keys = ["morning", "evening", "totalCash", "materials", "wages", "fixedTotal", "spent", "profit"] as const;
+          const keys = ["morning", "evening", "totalCash", "materials", "wages", "spentBefore", "profitBefore", "fixedTotal", "spent", "profit"] as const;
           const tot = Object.fromEntries(keys.map((k) => [k, months.reduce((a, r) => a + r[k], 0)])) as Record<(typeof keys)[number], number>;
-          const cell = (k: (typeof keys)[number], v: number) => <td key={k} className={k === "profit" ? `font-black ${v >= 0 ? "text-green-700" : "text-red-700"}` : k === "totalCash" || k === "spent" ? "font-bold" : ""}><Money m={v} /></td>;
+          const cell = (k: (typeof keys)[number], v: number) => <td key={k} className={k === "profit" || k === "profitBefore" ? `font-black ${v >= 0 ? "text-green-700" : "text-red-700"}` : k === "totalCash" || k === "spent" || k === "spentBefore" ? "font-bold" : ""}><Money m={v} /></td>;
           const card = (label: string, v: number, tone?: boolean) => (
             <div className="rounded-2xl border bg-white p-3 text-center"><div className="muted text-sm">{label}</div><div className={`text-2xl font-black ${tone === undefined ? "" : v >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={v} /></div></div>
           );
           return (<>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
               {card("💰 كم أنتجنا (الكاش المقبوض)", tot.totalCash)}
-              {card("🧾 كم صرفنا (مواد + أجور + ثابتة)", tot.spent)}
-              {card(tot.profit >= 0 ? "📈 كم ربحنا" : "📉 كم خسرنا", tot.profit, tot.profit >= 0)}
+              {card("🧾 كم صرفنا قبل الثابتة", tot.spentBefore)}
+              {card(tot.profitBefore >= 0 ? "📈 الربح قبل الثابتة" : "📉 الخسارة قبل الثابتة", tot.profitBefore, tot.profitBefore >= 0)}
+              {card(tot.profit >= 0 ? "📈 الربح بعد الثابتة" : "📉 الخسارة بعد الثابتة", tot.profit, tot.profit >= 0)}
             </div>
             <table className="tbl">
-              <thead><tr><th>الشهر</th><th>كاش صباحية</th><th>كاش مسائية</th><th>ما أنتجنا (المجموع)</th><th>مواد أساسية (بن، جيراك، كل المشتريات)</th><th>الأجور</th><th>ثابتة (إيجار، STEG، SONEDE، CNSS…)</th><th>ما صرفنا</th><th>الربح / الخسارة</th></tr></thead>
+              <thead><tr><th>الشهر</th><th>كاش صباحية</th><th>كاش مسائية</th><th>ما أنتجنا (المجموع)</th><th>مواد أساسية (بن، جيراك، كل المشتريات)</th><th>الأجور</th><th>ما صرفنا قبل الثابتة</th><th>الربح / الخسارة قبل الثابتة</th><th>ثابتة (إيجار، STEG، SONEDE، CNSS…)</th><th>ما صرفنا بعد الثابتة</th><th>الربح / الخسارة بعد الثابتة</th></tr></thead>
               <tbody>
                 {months.map((r) => (
                   <tr key={r.month}><td className="font-semibold num">{r.month}<div className="muted text-xs font-normal">{r.days} يوم</div></td>{keys.map((k) => cell(k, r[k]))}</tr>
@@ -76,7 +77,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
             </table>
           </>);
         })()}
-        <p className="muted text-xs mt-2">الربح = ما أنتجنا − ما صرفنا. «ما أنتجنا» = كاش الصباح + المساء + سداد الكريدي. «ما صرفنا» = المواد الأساسية (كل المشتريات) + الأجور المستحقة + المصاريف الثابتة موزعة على الأيام (سطر الـ5500 كاملاً بما فيه STEG وSONEDE). المشتريات تُحسب يوم الشراء.</p>
+        <p className="muted text-xs mt-2">الربح = ما أنتجنا − ما صرفنا (قبل الثابتة: مواد + أجور فقط؛ بعد الثابتة: يضاف سطر الـ5500). «ما أنتجنا» = كاش الصباح + المساء + سداد الكريدي. «ما صرفنا» = المواد الأساسية (كل المشتريات) + الأجور المستحقة + المصاريف الثابتة موزعة على الأيام (سطر الـ5500 كاملاً بما فيه STEG وSONEDE). المشتريات تُحسب يوم الشراء.</p>
       </section>
 
       {detail.length > 0 && (
