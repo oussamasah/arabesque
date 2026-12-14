@@ -17,7 +17,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
   const to = one(sp.to) || today;
   const [sum, prods, hours, workers, credit, cash, months] = await Promise.all([
     profitSummary(db, from, to), productStats(db, from, to), salesByHour(db, from, to), workerStats(db, from, to), creditAging(db, today), drawerBalance(db),
-    monthlyReport(db, addDays(today, -1)),
+    monthlyReport(db, one(sp.to) || addDays(today, -1), one(sp.from) || undefined),
   ]);
   const maxH = Math.max(1, ...hours.map((h) => h.orders));
   const best = prods.filter((p) => p.units > 0).slice(0, 5);
@@ -29,7 +29,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
         <RangeForm from={from} to={to} action="/admin/stats" />
       </PageTitle>
       <div className="flex flex-wrap gap-2 mb-4 no-print text-sm">
-        <a className="btn btn-sm" href="/admin/export/monthly">📊 تصدير الحصيلة الشهرية (Excel)</a>
+        <a className="btn btn-sm" href={`/admin/export/monthly?${one(sp.from) ? `from=${one(sp.from)}&` : ""}${one(sp.to) ? `to=${one(sp.to)}` : ""}`}>📊 تصدير الحصيلة الشهرية (Excel)</a>
         <PrintButton />
         <span className="muted">تصدير CSV:</span>
         {[["orders", "الطلبات"], ["products", "المنتجات"], ["shifts", "الشيفتات"], ["counts", "الجرد"], ["expenses", "المصاريف"], ["credit", "الكريدي"]].map(([k, l]) => (
@@ -50,7 +50,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
       </div>
 
       <section className="card overflow-x-auto mb-5">
-        <h2 className="h2 mb-2">📅 الحصيلة الشهرية <span className="muted text-sm font-normal">(حتى يوم أمس)</span></h2>
+        <h2 className="h2 mb-2">📅 الحصيلة الشهرية <span className="muted text-sm font-normal">{one(sp.from) || one(sp.to) ? `(${one(sp.from) || "البداية"} → ${one(sp.to) || "أمس"})` : "(حتى يوم أمس)"}</span></h2>
         {months.length === 0 ? <p className="muted">لا توجد بيانات بعد.</p> : (() => {
           const rows = months.map((r) => ({ r, ...r }));
           const keys = ["morning", "evening", "totalCash", "steg", "sonede", "wages", "cafe", "materials", "remaining", "otherFixed"] as const;

@@ -56,9 +56,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
     for (const c of await creditAging(db, to)) rows.push([c.name, c.phone, dt(c.balance), c.oldestUnpaidDay, c.ageDays, c.remainingTickets]);
   } else if (kind === "monthly") {
     const st = await getSettings(db);
-    const upTo = addDays(shiftInfo(new Date(), st.morning_start_hour, st.evening_start_hour).businessDay, -1);
+    const upTo = url.searchParams.get("to") ?? addDays(shiftInfo(new Date(), st.morning_start_hour, st.evening_start_hour).businessDay, -1);
     rows = [["الشهر", "أيام", "كاش صباحية", "كاش مسائية", "سداد كريدي", "المجموع", "STEG", "SONEDE", "الأجور", "كافي (بن)", "مواد أساسية", "المتبقي", "ثابتة مجمّعة (إيجار…)"]];
-    const all = await monthlyReport(db, upTo);
+    const all = await monthlyReport(db, upTo, url.searchParams.get("from") ?? undefined);
     for (const r of all) rows.push([r.month, r.days, dt(r.morning), dt(r.evening), dt(r.repayments), dt(r.totalCash), dt(r.steg), dt(r.sonede), dt(r.wages), dt(r.cafe), dt(r.materials), dt(r.remaining), dt(r.otherFixed)]);
     if (all.length > 1) {
       const t = (f: (r: (typeof all)[number]) => number) => dt(all.reduce((a, r) => a + f(r), 0));

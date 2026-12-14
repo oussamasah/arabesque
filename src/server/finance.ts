@@ -205,7 +205,7 @@ export interface MonthRow {
 }
 
 /** Month by month, up to `upTo` (yesterday): cash taken per shift, what went out, and what is left. */
-export async function monthlyTable(db: Exec, upTo: string): Promise<MonthRow[]> {
+export async function monthlyTable(db: Exec, upTo: string, fromDay?: string): Promise<MonthRow[]> {
   const [first] = await db.select({ d: sql<string | null>`min(${orders.paidBusinessDay})` }).from(orders)
     .where(and(eq(orders.status, "ok"), eq(orders.paymentType, "cash")));
   if (!first.d || first.d > upTo) return [];
@@ -214,10 +214,12 @@ export async function monthlyTable(db: Exec, upTo: string): Promise<MonthRow[]> 
   }).from(orders).where(and(eq(orders.status, "ok"), eq(orders.paymentType, "cash"), lte(orders.paidBusinessDay, upTo),
     sql`not (${orders.flags} && array['paid_to_owner','paid_by_worker']::text[])`)).groupBy(sql`1`, orders.paidShift);
   const rows: MonthRow[] = [];
-  let from = monthStart(first.d);
-  while (from <= upTo) {
-    const to = monthEnd(from) < upTo ? monthEnd(from) : upTo;
-    const month = from.slice(0, 7);
+  let cursor = monthStart(first.d);
+  while (cursor <= upTo) {
+    const from = fromDay && fromDay > cursor ? fromDay : cursor;
+    const to = monthEnd(cursor) < upTo ? monthEnd(cursor) : upTo;
+    const month = cursor.slice(0, 7);
+    if (from > to) { cursor = addDays(monthEnd(cursor), 1); continue; }
     const sum = await profitSummary(db, from, to);
     const morning = byShift.filter((r) => r.m === month && r.shift === "morning").reduce((a, r) => a + Number(r.t), 0);
     const evening = byShift.filter((r) => r.m === month && r.shift === "evening").reduce((a, r) => a + Number(r.t), 0);
@@ -230,7 +232,7 @@ export async function monthlyTable(db: Exec, upTo: string): Promise<MonthRow[]> 
       orders: sum.ordersCount, avgPerDay: Math.round(totalCash / days), cogs: sum.cogs,
       profitConsumption: totalCash - sum.cogs - sum.otherVariable - sum.wages,
     });
-    from = addDays(monthEnd(from), 1);
+    cursor = addDays(monthEnd(cursor), 1);
   }
   return rows;
 }
@@ -265,8 +267,8 @@ export async function expenseDetail(db: Exec, months: { month: string; from: str
 export interface MonthReport extends MonthRow { steg: number; sonede: number; cafe: number; materials: number; otherFixed: number }
 
 /** The monthly table the Owner reads: cash per shift, STEG, SONEDE, wages, coffee, base materials, what is left. */
-export async function monthlyReport(db: Exec, upTo: string): Promise<MonthReport[]> {
-  const months = await monthlyTable(db, upTo);
+export async function monthlyReport(db: Exec, upTo: string, fromDay?: string): Promise<MonthReport[]> {
+  const months = await monthlyTable(db, upTo, fromDay);
   const detail = await expenseDetail(db, months);
   const single = (n: string) => !/[,،]/.test(n);
   const isSteg = (n: string) => single(n) && /steg|ستاغ|ستيغ|كهرب/i.test(n);
