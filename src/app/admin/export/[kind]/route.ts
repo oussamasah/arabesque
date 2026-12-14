@@ -6,6 +6,7 @@ import { audit } from "@/server/audit";
 import { creditAging, expenseDetail, monthlyReport, orderLinesFor, productStats, shiftRows } from "@/server/finance";
 import { addDays, formatTunis, shiftInfo } from "@/lib/time";
 import { getSettings } from "@/server/settings";
+import { buildXlsx } from "@/lib/xlsx";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ function csv(rows: (string | number | null | undefined)[][]): string {
     const safe = /^[=+\-@\t\r]/.test(s) && !/^-?\d/.test(s) ? `'${s}` : s;
     return /[",\n;]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
-  return "﻿" + rows.map((r) => r.map(esc).join(",")).join("\r\n");
+  return "﻿sep=,\r\n" + rows.map((r) => r.map(esc).join(",")).join("\r\n");
 }
 
 export async function GET(req: Request, { params }: { params: Promise<{ kind: string }> }) {
@@ -57,25 +58,30 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
   } else if (kind === "monthly") {
     const st = await getSettings(db);
     const upTo = url.searchParams.get("to") ?? addDays(shiftInfo(new Date(), st.morning_start_hour, st.evening_start_hour).businessDay, -1);
-    rows = [["الشهر", "أيام", "كاش صباحية", "كاش مسائية", "سداد كريدي", "المجموع", "STEG", "SONEDE", "الأجور", "مواد أساسية", "المتبقي", "ثابتة مجمّعة (إيجار…)"]];
     const all = await monthlyReport(db, upTo, url.searchParams.get("from") ?? undefined);
-    for (const r of all) rows.push([r.month, r.days, dt(r.morning), dt(r.evening), dt(r.repayments), dt(r.totalCash), dt(r.steg), dt(r.sonede), dt(r.wages), dt(r.materials), dt(r.remaining), dt(r.otherFixed)]);
+    const n = (m: number) => Math.round(m) / 1000;
+    const head = ["الشهر", "أيام", "كاش صباحية", "كاش مسائية", "سداد كريدي", "ما أنتجنا (المجموع)", "مواد أساسية", "الأجور", "ثابتة (إيجار، STEG، SONEDE، CNSS…)", "ما صرفنا", "الربح / الخسارة"];
+    const line = (r: (typeof all)[number]) => [r.month, r.days, n(r.morning), n(r.evening), n(r.repayments), n(r.totalCash), n(r.materials), n(r.wages), n(r.fixedTotal), n(r.spent), n(r.profit)];
+    const sheet1: (string | number)[][] = [head, ...all.map(line)];
     if (all.length > 1) {
-      const t = (f: (r: (typeof all)[number]) => number) => dt(all.reduce((a, r) => a + f(r), 0));
-      rows.push(["المجموع", all.reduce((a, r) => a + r.days, 0), t((r) => r.morning), t((r) => r.evening), t((r) => r.repayments), t((r) => r.totalCash), t((r) => r.steg), t((r) => r.sonede), t((r) => r.wages), t((r) => r.materials), t((r) => r.remaining), t((r) => r.otherFixed)]);
+      const t = (f: (r: (typeof all)[number]) => number) => n(all.reduce((a, r) => a + f(r), 0));
+      sheet1.push(["المجموع", all.reduce((a, r) => a + r.days, 0), t((r) => r.morning), t((r) => r.evening), t((r) => r.repayments), t((r) => r.totalCash), t((r) => r.materials), t((r) => r.wages), t((r) => r.fixedTotal), t((r) => r.spent), t((r) => r.profit)]);
     }
     const det = (await expenseDetail(db, all)).filter((d) => d.group === "purchase" || d.group === "other");
-    if (det.length) {
-      rows.push([]);
-      rows.push(["تفاصيل المواد الأساسية", ...all.map((r) => r.month), "المجموع"]);
-      for (const d of det) rows.push([d.name, ...all.map((r) => dt(d.byMonth[r.month] ?? 0)), dt(d.total)]);
-      rows.push([]);
-    }
+    const sheet2: (string | number)[][] = [["المادة", ...all.map((r) => r.month), "المجموع"], ...det.map((d) => [d.name, ...all.map((r) => n(d.byMonth[r.month] ?? 0)), n(d.total)])];
+    const file = buildXlsx([
+      { name: "الحصيلة", rows: sheet1, boldRows: [0, ...(all.length > 1 ? [sheet1.length - 1] : [])], widths: [12, 8, 14, 14, 14, 18, 16, 14, 24, 14, 16] },
+      { name: "تفاصيل المواد", rows: sheet2, widths: [26, ...all.map(() => 14), 14] },
+    ]);
+    await audit(db, admin.email, "export.xlsx", "export", kind, null, { from, to: upTo });
+    return new Response(file as unknown as BodyInit, {
+      headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": 'attachment; filename="monthly.xlsx"', "cache-control": "no-store" },
+    });
   } else {
     return new Response("unknown export", { status: 404 });
   }
   await audit(db, admin.email, "export.csv", "export", kind, null, { from, to });
   return new Response(csv(rows), {
-    headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${kind === "monthly" ? "monthly" : `${kind}_${from}_${to}`}.csv"`, "cache-control": "no-store" },
+    headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${kind}_${from}_${to}.csv"`, "cache-control": "no-store" },
   });
 }

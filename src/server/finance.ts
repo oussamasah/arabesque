@@ -264,7 +264,15 @@ export async function expenseDetail(db: Exec, months: { month: string; from: str
   return [...map.values()].sort((a, b) => b.total - a.total);
 }
 
-export interface MonthReport extends MonthRow { steg: number; sonede: number; cafe: number; materials: number; otherFixed: number }
+export interface MonthReport extends MonthRow {
+  steg: number; sonede: number; cafe: number; materials: number; otherFixed: number;
+  /** STEG + SONEDE + the combined fixed charges (rent, CNSS…) */
+  fixedTotal: number;
+  /** materials + wages + fixedTotal */
+  spent: number;
+  /** what we made: total cash − spent */
+  profit: number;
+}
 
 /** The monthly table the Owner reads: cash per shift, STEG, SONEDE, wages, coffee, base materials, what is left. */
 export async function monthlyReport(db: Exec, upTo: string, fromDay?: string): Promise<MonthReport[]> {
@@ -281,7 +289,9 @@ export async function monthlyReport(db: Exec, upTo: string, fromDay?: string): P
     const cafe = pick(isCafe);
     const materials = pick((d) => d.group === "purchase" || (d.group === "other" && !isSteg(d.name) && !isSonede(d.name)));
     const otherFixed = pick((d) => d.group === "fixed" && !isSteg(d.name) && !isSonede(d.name));
-    return { ...r, steg, sonede, cafe, materials, otherFixed, remaining: r.totalCash - steg - sonede - r.wages - materials };
+    const fixedTotal = steg + sonede + otherFixed;
+    const spent = materials + r.wages + fixedTotal;
+    return { ...r, steg, sonede, cafe, materials, otherFixed, remaining: r.totalCash - steg - sonede - r.wages - materials, fixedTotal, spent, profit: r.totalCash - spent };
   });
 }
 

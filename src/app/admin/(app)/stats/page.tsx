@@ -30,7 +30,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
         <RangeForm from={from} to={to} action="/admin/stats" />
       </PageTitle>
       <div className="flex flex-wrap gap-2 mb-4 no-print text-sm">
-        <a className="btn btn-sm" href={`/admin/export/monthly?${one(sp.from) ? `from=${one(sp.from)}&` : ""}${one(sp.to) ? `to=${one(sp.to)}` : ""}`}>📊 تصدير الحصيلة الشهرية (Excel)</a>
+        <a className="btn btn-sm" href={`/admin/export/monthly?${one(sp.from) ? `from=${one(sp.from)}&` : ""}${one(sp.to) ? `to=${one(sp.to)}` : ""}`}>📊 تحميل Excel (.xlsx)</a>
         <PrintButton />
         <span className="muted">تصدير CSV:</span>
         {[["orders", "الطلبات"], ["products", "المنتجات"], ["shifts", "الشيفتات"], ["counts", "الجرد"], ["expenses", "المصاريف"], ["credit", "الكريدي"]].map(([k, l]) => (
@@ -53,24 +53,30 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
       <section className="card overflow-x-auto mb-5">
         <h2 className="h2 mb-2">📅 الحصيلة الشهرية <span className="muted text-sm font-normal">{one(sp.from) || one(sp.to) ? `(${one(sp.from) || "البداية"} → ${one(sp.to) || "أمس"})` : "(حتى يوم أمس)"}</span></h2>
         {months.length === 0 ? <p className="muted">لا توجد بيانات بعد.</p> : (() => {
-          const rows = months.map((r) => ({ r, ...r }));
-          const keys = ["morning", "evening", "totalCash", "steg", "sonede", "wages", "materials", "remaining", "otherFixed"] as const;
-          const val = (x: (typeof rows)[number], k: (typeof keys)[number]) => x[k];
-          const tot = Object.fromEntries(keys.map((k) => [k, rows.reduce((a, x) => a + val(x, k), 0)])) as Record<(typeof keys)[number], number>;
-          const cell = (k: (typeof keys)[number], v: number) => <td key={k} className={k === "remaining" ? `font-black ${v >= 0 ? "text-green-700" : "text-red-700"}` : k === "totalCash" ? "font-bold" : ""}><Money m={v} /></td>;
-          return (
+          const keys = ["morning", "evening", "totalCash", "materials", "wages", "fixedTotal", "spent", "profit"] as const;
+          const tot = Object.fromEntries(keys.map((k) => [k, months.reduce((a, r) => a + r[k], 0)])) as Record<(typeof keys)[number], number>;
+          const cell = (k: (typeof keys)[number], v: number) => <td key={k} className={k === "profit" ? `font-black ${v >= 0 ? "text-green-700" : "text-red-700"}` : k === "totalCash" || k === "spent" ? "font-bold" : ""}><Money m={v} /></td>;
+          const card = (label: string, v: number, tone?: boolean) => (
+            <div className="rounded-2xl border bg-white p-3 text-center"><div className="muted text-sm">{label}</div><div className={`text-2xl font-black ${tone === undefined ? "" : v >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={v} /></div></div>
+          );
+          return (<>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+              {card("💰 كم أنتجنا (الكاش المقبوض)", tot.totalCash)}
+              {card("🧾 كم صرفنا (مواد + أجور + ثابتة)", tot.spent)}
+              {card(tot.profit >= 0 ? "📈 كم ربحنا" : "📉 كم خسرنا", tot.profit, tot.profit >= 0)}
+            </div>
             <table className="tbl">
-              <thead><tr><th>الشهر</th><th>كاش صباحية</th><th>كاش مسائية</th><th>المجموع</th><th>STEG</th><th>SONEDE</th><th>الأجور</th><th>مواد أساسية (بن، جيراك، كل المشتريات…)</th><th>المتبقي</th><th className="muted">ثابتة مجمّعة (إيجار…)</th></tr></thead>
+              <thead><tr><th>الشهر</th><th>كاش صباحية</th><th>كاش مسائية</th><th>ما أنتجنا (المجموع)</th><th>مواد أساسية (بن، جيراك، كل المشتريات)</th><th>الأجور</th><th>ثابتة (إيجار، STEG، SONEDE، CNSS…)</th><th>ما صرفنا</th><th>الربح / الخسارة</th></tr></thead>
               <tbody>
-                {rows.map((x) => (
-                  <tr key={x.r.month}><td className="font-semibold num">{x.r.month}<div className="muted text-xs font-normal">{x.r.days} يوم</div></td>{keys.map((k) => cell(k, val(x, k)))}</tr>
+                {months.map((r) => (
+                  <tr key={r.month}><td className="font-semibold num">{r.month}<div className="muted text-xs font-normal">{r.days} يوم</div></td>{keys.map((k) => cell(k, r[k]))}</tr>
                 ))}
-                {rows.length > 1 && <tr className="bg-gray-50 font-bold"><td>المجموع</td>{keys.map((k) => cell(k, tot[k]))}</tr>}
+                {months.length > 1 && <tr className="bg-gray-50 font-bold"><td>المجموع</td>{keys.map((k) => cell(k, tot[k]))}</tr>}
               </tbody>
             </table>
-          );
+          </>);
         })()}
-        <p className="muted text-xs mt-2">المتبقي = المجموع − STEG − SONEDE − الأجور − المواد الأساسية. «المواد الأساسية» = كل المشتريات (البن، جيراك، حليب، سكر، فحم، ماء، قوبلي…) + المصاريف الأخرى؛ التفاصيل في الجدول تحته. STEG وSONEDE يظهران عندما تسجّل كل واحد كمصروف مستقل (ثابت أو متغير) باسمه في «المصاريف»؛ حالياً هما داخل السطر الثابت المجمّع (آخر عمود) ولا يدخل في المتبقي.</p>
+        <p className="muted text-xs mt-2">الربح = ما أنتجنا − ما صرفنا. «ما أنتجنا» = كاش الصباح + المساء + سداد الكريدي. «ما صرفنا» = المواد الأساسية (كل المشتريات) + الأجور المستحقة + المصاريف الثابتة موزعة على الأيام (سطر الـ5500 كاملاً بما فيه STEG وSONEDE). المشتريات تُحسب يوم الشراء.</p>
       </section>
 
       {detail.length > 0 && (
