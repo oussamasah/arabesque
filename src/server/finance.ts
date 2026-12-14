@@ -279,9 +279,9 @@ export async function monthlyReport(db: Exec, upTo: string, fromDay?: string): P
     const steg = pick((d) => (d.group === "fixed" || d.group === "other") && isSteg(d.name));
     const sonede = pick((d) => (d.group === "fixed" || d.group === "other") && isSonede(d.name));
     const cafe = pick(isCafe);
-    const materials = pick((d) => (d.group === "purchase" && !isCafe(d)) || (d.group === "other" && !isSteg(d.name) && !isSonede(d.name)));
+    const materials = pick((d) => d.group === "purchase" || (d.group === "other" && !isSteg(d.name) && !isSonede(d.name)));
     const otherFixed = pick((d) => d.group === "fixed" && !isSteg(d.name) && !isSonede(d.name));
-    return { ...r, steg, sonede, cafe, materials, otherFixed, remaining: r.totalCash - steg - sonede - r.wages - cafe - materials };
+    return { ...r, steg, sonede, cafe, materials, otherFixed, remaining: r.totalCash - steg - sonede - r.wages - materials };
   });
 }
 

@@ -3,7 +3,7 @@ import { getDb } from "@/db";
 import { expenses, orders, stockCounts, stockItems } from "@/db/schema";
 import { getAdmin } from "@/server/auth";
 import { audit } from "@/server/audit";
-import { creditAging, monthlyReport, orderLinesFor, productStats, shiftRows } from "@/server/finance";
+import { creditAging, expenseDetail, monthlyReport, orderLinesFor, productStats, shiftRows } from "@/server/finance";
 import { addDays, formatTunis, shiftInfo } from "@/lib/time";
 import { getSettings } from "@/server/settings";
 
@@ -57,12 +57,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
   } else if (kind === "monthly") {
     const st = await getSettings(db);
     const upTo = url.searchParams.get("to") ?? addDays(shiftInfo(new Date(), st.morning_start_hour, st.evening_start_hour).businessDay, -1);
-    rows = [["الشهر", "أيام", "كاش صباحية", "كاش مسائية", "سداد كريدي", "المجموع", "STEG", "SONEDE", "الأجور", "كافي (بن)", "مواد أساسية", "المتبقي", "ثابتة مجمّعة (إيجار…)"]];
+    rows = [["الشهر", "أيام", "كاش صباحية", "كاش مسائية", "سداد كريدي", "المجموع", "STEG", "SONEDE", "الأجور", "مواد أساسية", "المتبقي", "ثابتة مجمّعة (إيجار…)"]];
     const all = await monthlyReport(db, upTo, url.searchParams.get("from") ?? undefined);
-    for (const r of all) rows.push([r.month, r.days, dt(r.morning), dt(r.evening), dt(r.repayments), dt(r.totalCash), dt(r.steg), dt(r.sonede), dt(r.wages), dt(r.cafe), dt(r.materials), dt(r.remaining), dt(r.otherFixed)]);
+    for (const r of all) rows.push([r.month, r.days, dt(r.morning), dt(r.evening), dt(r.repayments), dt(r.totalCash), dt(r.steg), dt(r.sonede), dt(r.wages), dt(r.materials), dt(r.remaining), dt(r.otherFixed)]);
     if (all.length > 1) {
       const t = (f: (r: (typeof all)[number]) => number) => dt(all.reduce((a, r) => a + f(r), 0));
-      rows.push(["المجموع", all.reduce((a, r) => a + r.days, 0), t((r) => r.morning), t((r) => r.evening), t((r) => r.repayments), t((r) => r.totalCash), t((r) => r.steg), t((r) => r.sonede), t((r) => r.wages), t((r) => r.cafe), t((r) => r.materials), t((r) => r.remaining), t((r) => r.otherFixed)]);
+      rows.push(["المجموع", all.reduce((a, r) => a + r.days, 0), t((r) => r.morning), t((r) => r.evening), t((r) => r.repayments), t((r) => r.totalCash), t((r) => r.steg), t((r) => r.sonede), t((r) => r.wages), t((r) => r.materials), t((r) => r.remaining), t((r) => r.otherFixed)]);
+    }
+    const det = (await expenseDetail(db, all)).filter((d) => d.group === "purchase" || d.group === "other");
+    if (det.length) {
+      rows.push([]);
+      rows.push(["تفاصيل المواد الأساسية", ...all.map((r) => r.month), "المجموع"]);
+      for (const d of det) rows.push([d.name, ...all.map((r) => dt(d.byMonth[r.month] ?? 0)), dt(d.total)]);
+      rows.push([]);
     }
   } else {
     return new Response("unknown export", { status: 404 });

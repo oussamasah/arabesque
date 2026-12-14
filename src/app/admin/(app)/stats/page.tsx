@@ -1,5 +1,5 @@
 import { getDb } from "@/db";
-import { creditAging, monthlyReport, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
+import { creditAging, expenseDetail, monthlyReport, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
 import { drawerBalance } from "@/server/drawer";
 import { getSettings } from "@/server/settings";
 import { PrintButton } from "../../print/sheet/[id]/PrintButton";
@@ -19,6 +19,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
     profitSummary(db, from, to), productStats(db, from, to), salesByHour(db, from, to), workerStats(db, from, to), creditAging(db, today), drawerBalance(db),
     monthlyReport(db, one(sp.to) || addDays(today, -1), one(sp.from) || undefined),
   ]);
+  const detail = (await expenseDetail(db, months)).filter((d) => d.group === "purchase" || d.group === "other");
   const maxH = Math.max(1, ...hours.map((h) => h.orders));
   const best = prods.filter((p) => p.units > 0).slice(0, 5);
   const worst = prods.filter((p) => p.units > 0).slice(-5).reverse();
@@ -53,13 +54,13 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
         <h2 className="h2 mb-2">📅 الحصيلة الشهرية <span className="muted text-sm font-normal">{one(sp.from) || one(sp.to) ? `(${one(sp.from) || "البداية"} → ${one(sp.to) || "أمس"})` : "(حتى يوم أمس)"}</span></h2>
         {months.length === 0 ? <p className="muted">لا توجد بيانات بعد.</p> : (() => {
           const rows = months.map((r) => ({ r, ...r }));
-          const keys = ["morning", "evening", "totalCash", "steg", "sonede", "wages", "cafe", "materials", "remaining", "otherFixed"] as const;
+          const keys = ["morning", "evening", "totalCash", "steg", "sonede", "wages", "materials", "remaining", "otherFixed"] as const;
           const val = (x: (typeof rows)[number], k: (typeof keys)[number]) => x[k];
           const tot = Object.fromEntries(keys.map((k) => [k, rows.reduce((a, x) => a + val(x, k), 0)])) as Record<(typeof keys)[number], number>;
           const cell = (k: (typeof keys)[number], v: number) => <td key={k} className={k === "remaining" ? `font-black ${v >= 0 ? "text-green-700" : "text-red-700"}` : k === "totalCash" ? "font-bold" : ""}><Money m={v} /></td>;
           return (
             <table className="tbl">
-              <thead><tr><th>الشهر</th><th>كاش صباحية</th><th>كاش مسائية</th><th>المجموع</th><th>STEG</th><th>SONEDE</th><th>الأجور</th><th>كافي (بن)</th><th>مواد أساسية (مشتريات ومنتجات…)</th><th>المتبقي</th><th className="muted">ثابتة مجمّعة (إيجار…)</th></tr></thead>
+              <thead><tr><th>الشهر</th><th>كاش صباحية</th><th>كاش مسائية</th><th>المجموع</th><th>STEG</th><th>SONEDE</th><th>الأجور</th><th>مواد أساسية (بن، جيراك، كل المشتريات…)</th><th>المتبقي</th><th className="muted">ثابتة مجمّعة (إيجار…)</th></tr></thead>
               <tbody>
                 {rows.map((x) => (
                   <tr key={x.r.month}><td className="font-semibold num">{x.r.month}<div className="muted text-xs font-normal">{x.r.days} يوم</div></td>{keys.map((k) => cell(k, val(x, k)))}</tr>
@@ -69,8 +70,28 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
             </table>
           );
         })()}
-        <p className="muted text-xs mt-2">المتبقي = المجموع − STEG − SONEDE − الأجور − كافي − المواد الأساسية. «المواد الأساسية» = كل المشتريات غير البن (حليب، سكر، فحم، ماء، قوبلي…) + المصاريف الأخرى. STEG وSONEDE يظهران عندما تسجّل كل واحد كمصروف مستقل (ثابت أو متغير) باسمه في «المصاريف»؛ حالياً هما داخل السطر الثابت المجمّع (آخر عمود) ولا يدخل في المتبقي.</p>
+        <p className="muted text-xs mt-2">المتبقي = المجموع − STEG − SONEDE − الأجور − المواد الأساسية. «المواد الأساسية» = كل المشتريات (البن، جيراك، حليب، سكر، فحم، ماء، قوبلي…) + المصاريف الأخرى؛ التفاصيل في الجدول تحته. STEG وSONEDE يظهران عندما تسجّل كل واحد كمصروف مستقل (ثابت أو متغير) باسمه في «المصاريف»؛ حالياً هما داخل السطر الثابت المجمّع (آخر عمود) ولا يدخل في المتبقي.</p>
       </section>
+
+      {detail.length > 0 && (
+        <section className="card overflow-x-auto mb-5">
+          <h2 className="h2 mb-2">🧺 تفاصيل المواد الأساسية <span className="muted text-sm font-normal">(كل ما اشتريته: بن، جيراك، …)</span></h2>
+          <table className="tbl">
+            <thead><tr><th>المادة</th>{months.map((r) => <th key={r.month} className="num">{r.month}</th>)}<th>المجموع</th><th>%</th></tr></thead>
+            <tbody>
+              {(() => {
+                const all = detail.reduce((a, d) => a + d.total, 0);
+                return (<>
+                  {detail.map((d) => (
+                    <tr key={d.group + d.name}><td className="font-semibold">{d.name}</td>{months.map((r) => <td key={r.month}><Money m={d.byMonth[r.month] ?? 0} /></td>)}<td className="font-bold"><Money m={d.total} /></td><td className="num">{all ? Math.round((d.total / all) * 100) : 0}%</td></tr>
+                  ))}
+                  <tr className="bg-gray-50 font-bold"><td>المجموع</td>{months.map((r) => <td key={r.month}><Money m={detail.reduce((a, d) => a + (d.byMonth[r.month] ?? 0), 0)} /></td>)}<td><Money m={all} /></td><td>100%</td></tr>
+                </>);
+              })()}
+            </tbody>
+          </table>
+        </section>
+      )}
 
       <section className="card overflow-x-auto mb-5">
         <h2 className="h2 mb-2">ربحية المنتجات</h2>
