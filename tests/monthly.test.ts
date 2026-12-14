@@ -35,5 +35,10 @@ describe("monthly table", () => {
     expect([d10[0].days, d10[0].morning, d10[0].evening]).toEqual([1, rows[0].morning, 0]);
     const d11 = await monthlyReport(db, "2026-03-11", "2026-03-11");
     expect([d11[0].days, d11[0].morning, d11[0].evening]).toEqual([1, 0, rows[0].evening]);
+    // fixed charges: the whole monthly amount, even if it started mid-month and only one day is shown
+    await db.insert(S.expenses).values({ kind: "fixed", category: "c", label: "loyer,steg", amountMillimes: 5_500_000, recurrence: "monthly", startDay: "2026-03-23" });
+    const [one] = await monthlyReport(db, "2026-03-10", "2026-03-10");
+    expect(one.fixedTotal).toBe(5_500_000);
+    expect(one.profit).toBe(one.profitBefore - 5_500_000);
   });
 });

@@ -258,7 +258,10 @@ export async function expenseDetail(db: Exec, months: { month: string; from: str
   };
   for (const m of months) {
     for (const e of vars.filter((x) => x.startDay >= m.from && x.startDay <= m.to)) add(e.isPurchase ? "purchase" : "other", cleanLabel(e.label), m.month, e.amountMillimes);
-    for (const e of fixed) add("fixed", e.label, m.month, prorateFixed([e], m.from, m.to));
+    // Owner's rule for this table: every month carries the FULL monthly charge, however many of its days are counted.
+    // "Active at the end of the month" so that replacing one charge by another mid-month is not counted twice.
+    const end = monthEnd(m.from);
+    for (const e of fixed) if (e.startDay <= end && (e.endDay === null || e.endDay >= end)) add("fixed", e.label, m.month, e.amountMillimes);
     add("wages", "الأجور", m.month, await wagesInRange(db, m.from, m.to));
   }
   return [...map.values()].sort((a, b) => b.total - a.total);
