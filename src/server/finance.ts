@@ -211,7 +211,7 @@ export async function monthlyTable(db: Exec, upTo: string, fromDay?: string): Pr
   if (!first.d || first.d > upTo) return [];
   const byShift = await db.select({
     m: sql<string>`to_char(${orders.paidBusinessDay}, 'YYYY-MM')`, shift: orders.paidShift, t: sql<string>`coalesce(sum(${orders.totalMillimes}), 0)`,
-  }).from(orders).where(and(eq(orders.status, "ok"), eq(orders.paymentType, "cash"), lte(orders.paidBusinessDay, upTo),
+  }).from(orders).where(and(eq(orders.status, "ok"), eq(orders.paymentType, "cash"), lte(orders.paidBusinessDay, upTo), fromDay ? gte(orders.paidBusinessDay, fromDay) : undefined,
     sql`not (${orders.flags} && array['paid_to_owner','paid_by_worker']::text[])`)).groupBy(sql`1`, orders.paidShift);
   const rows: MonthRow[] = [];
   let cursor = monthStart(first.d);
