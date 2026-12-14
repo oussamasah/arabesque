@@ -235,6 +235,33 @@ export async function monthlyTable(db: Exec, upTo: string): Promise<MonthRow[]> 
   return rows;
 }
 
+export interface DetailRow { group: "purchase" | "other" | "wages" | "fixed"; name: string; byMonth: Record<string, number>; total: number }
+
+const cleanLabel = (l: string) => l.replace(/^شراء:\s*/, "").replace(/\s*\(.*\)\s*$/, "").trim() || l;
+
+/** Every expense line per month (purchases per material, other expenses, wages, fixed charges), months as columns. */
+export async function expenseDetail(db: Exec, months: { month: string; from: string; to: string }[]): Promise<DetailRow[]> {
+  if (!months.length) return [];
+  const first = months[0].from, last = months[months.length - 1].to;
+  const vars = await db.select().from(expenses).where(and(eq(expenses.kind, "variable"), eq(expenses.active, true), gte(expenses.startDay, first), lte(expenses.startDay, last)));
+  const fixed = await db.select().from(expenses).where(and(eq(expenses.kind, "fixed"), eq(expenses.active, true)));
+  const map = new Map<string, DetailRow>();
+  const add = (group: DetailRow["group"], name: string, month: string, v: number) => {
+    if (!v) return;
+    const key = `${group}|${name}`;
+    const r = map.get(key) ?? { group, name, byMonth: {}, total: 0 };
+    r.byMonth[month] = (r.byMonth[month] ?? 0) + v;
+    r.total += v;
+    map.set(key, r);
+  };
+  for (const m of months) {
+    for (const e of vars.filter((x) => x.startDay >= m.from && x.startDay <= m.to)) add(e.isPurchase ? "purchase" : "other", cleanLabel(e.label), m.month, e.amountMillimes);
+    for (const e of fixed) add("fixed", e.label, m.month, prorateFixed([e], m.from, m.to));
+    add("wages", "الأجور", m.month, await wagesInRange(db, m.from, m.to));
+  }
+  return [...map.values()].sort((a, b) => b.total - a.total);
+}
+
 /** Real money position, all time: cash that came in minus cash that actually went out (fixed costs and unpaid wages are not cash yet). */
 export interface CashPosition {
   since: string | null;

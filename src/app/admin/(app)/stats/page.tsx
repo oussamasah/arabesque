@@ -1,5 +1,5 @@
 import { getDb } from "@/db";
-import { creditAging, monthlyTable, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
+import { creditAging, expenseDetail, monthlyTable, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
 import { drawerBalance } from "@/server/drawer";
 import { getSettings } from "@/server/settings";
 import { Money, PageTitle, RangeForm, Stat, one, type SP } from "@/admin/ui";
@@ -18,6 +18,7 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
     profitSummary(db, from, to), productStats(db, from, to), salesByHour(db, from, to), workerStats(db, from, to), creditAging(db, today), drawerBalance(db),
     monthlyTable(db, addDays(today, -1)),
   ]);
+  const detail = await expenseDetail(db, months);
   const maxH = Math.max(1, ...hours.map((h) => h.orders));
   const best = prods.filter((p) => p.units > 0).slice(0, 5);
   const worst = prods.filter((p) => p.units > 0).slice(-5).reverse();
@@ -47,37 +48,51 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
       </div>
 
       <section className="card overflow-x-auto mb-5">
-        <h2 className="h2 mb-2">📅 الحصيلة الشهرية <span className="muted text-sm font-normal">(حتى يوم أمس)</span></h2>
-        {months.length === 0 ? <p className="muted">لا توجد بيانات بعد.</p> : (
-          <table className="tbl">
-            <thead><tr><th>الشهر</th><th>أيام</th><th>طلبات</th><th>كاش صباحية</th><th>كاش مسائية</th><th>سداد كريدي</th><th>مجموع الكاش</th><th>متوسط/يوم</th><th>مشتريات</th><th>مصاريف أخرى</th><th>الأجور</th><th>المتبقي (كاش)</th><th>مواد مستهلكة</th><th>الربح (حسب الاستهلاك)</th></tr></thead>
-            <tbody>
-              {months.map((r) => (
-                <tr key={r.month}>
-                  <td className="font-semibold num">{r.month}</td><td className="num">{r.days}</td><td className="num">{r.orders}</td>
-                  <td><Money m={r.morning} /></td><td><Money m={r.evening} /></td><td><Money m={r.repayments} /></td>
-                  <td className="font-bold"><Money m={r.totalCash} /></td><td><Money m={r.avgPerDay} /></td>
-                  <td><Money m={r.purchases} /></td><td><Money m={r.otherVariable} /></td><td><Money m={r.wages} /></td>
-                  <td className={`font-black ${r.remaining >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={r.remaining} /></td>
-                  <td><Money m={r.cogs} /></td>
-                  <td className={`font-black ${r.profitConsumption >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={r.profitConsumption} /></td>
-                </tr>
-              ))}
-              {months.length > 1 && (() => {
-                const k = ["days", "orders", "morning", "evening", "repayments", "totalCash", "purchases", "otherVariable", "wages", "remaining", "cogs", "profitConsumption"] as const;
-                const t = Object.fromEntries(k.map((x) => [x, months.reduce((a, r) => a + r[x], 0)])) as Record<(typeof k)[number], number>;
-                return (
-                  <tr className="bg-gray-50 font-bold">
-                    <td>المجموع</td><td className="num">{t.days}</td><td className="num">{t.orders}</td><td><Money m={t.morning} /></td><td><Money m={t.evening} /></td><td><Money m={t.repayments} /></td>
-                    <td><Money m={t.totalCash} /></td><td><Money m={Math.round(t.totalCash / Math.max(1, t.days))} /></td><td><Money m={t.purchases} /></td><td><Money m={t.otherVariable} /></td><td><Money m={t.wages} /></td>
-                    <td><Money m={t.remaining} /></td><td><Money m={t.cogs} /></td><td><Money m={t.profitConsumption} /></td>
-                  </tr>
-                );
-              })()}
-            </tbody>
-          </table>
-        )}
-        <p className="muted text-xs mt-2">بدون المصاريف الثابتة (الإيجار وغيره). المتبقي (كاش) = مجموع الكاش − المشتريات − المصاريف الأخرى − الأجور. الربح (حسب الاستهلاك) يستعمل المواد المستهلكة فعلاً بدل المشتريات، فهو أدق إذا اشتريت مخزوناً كبيراً.</p>
+        <h2 className="h2 mb-2">📅 الحصيلة الشهرية بالتفصيل <span className="muted text-sm font-normal">(حتى يوم أمس)</span></h2>
+        {months.length === 0 ? <p className="muted">لا توجد بيانات بعد.</p> : (() => {
+          const sum = (f: (r: (typeof months)[number]) => number) => months.reduce((a, r) => a + f(r), 0);
+          const sec = (title: string) => <tr className="bg-[#f3ece3]"><td colSpan={months.length + 2} className="font-bold">{title}</td></tr>;
+          const line = (name: string, f: (r: (typeof months)[number]) => number, cls = "") => (
+            <tr className={cls}><td className="font-semibold">{name}</td>{months.map((r) => <td key={r.month}><Money m={f(r)} /></td>)}<td className="font-bold"><Money m={sum(f)} /></td></tr>
+          );
+          const dg = (g: string) => detail.filter((d) => d.group === g);
+          const dline = (d: (typeof detail)[number]) => (
+            <tr key={d.group + d.name}><td>{d.name}</td>{months.map((r) => <td key={r.month}><Money m={d.byMonth[r.month] ?? 0} /></td>)}<td className="font-bold"><Money m={d.total} /></td></tr>
+          );
+          const fixedOf = (r: (typeof months)[number]) => dg("fixed").reduce((a, d) => a + (d.byMonth[r.month] ?? 0), 0);
+          const signed = (name: string, f: (r: (typeof months)[number]) => number) => (
+            <tr className="bg-gray-50 font-black"><td>{name}</td>{months.map((r) => <td key={r.month} className={f(r) >= 0 ? "text-green-700" : "text-red-700"}><Money m={f(r)} /></td>)}<td className={sum(f) >= 0 ? "text-green-700" : "text-red-700"}><Money m={sum(f)} /></td></tr>
+          );
+          return (
+            <table className="tbl">
+              <thead><tr><th>البند</th>{months.map((r) => <th key={r.month} className="num">{r.month}<div className="muted text-xs font-normal">{r.days} يوم</div></th>)}<th>المجموع</th></tr></thead>
+              <tbody>
+                {sec("💰 المقبوض")}
+                {line("كاش صباحية", (r) => r.morning)}
+                {line("كاش مسائية", (r) => r.evening)}
+                {line("سداد كريدي", (r) => r.repayments)}
+                {line("مجموع الكاش", (r) => r.totalCash, "bg-gray-50 font-bold")}
+                <tr><td>متوسط الكاش / يوم</td>{months.map((r) => <td key={r.month}><Money m={r.avgPerDay} /></td>)}<td><Money m={Math.round(sum((r) => r.totalCash) / Math.max(1, sum((r) => r.days)))} /></td></tr>
+                {sec("🛒 المشتريات (بن، حليب، فحم…)")}
+                {dg("purchase").map(dline)}
+                {line("مجموع المشتريات", (r) => r.purchases, "bg-gray-50 font-bold")}
+                {dg("other").length > 0 && sec("🧾 مصاريف أخرى")}
+                {dg("other").map(dline)}
+                {sec("👷 الأجور")}
+                {dg("wages").map(dline)}
+                {signed("المتبقي بدون الثابتة (كاش)", (r) => r.remaining)}
+                {dg("fixed").length > 0 && sec("🏠 المصاريف الثابتة (موزعة على الأيام)")}
+                {dg("fixed").map(dline)}
+                {signed("المتبقي بعد الثابتة", (r) => r.remaining - fixedOf(r))}
+                {sec("📈 حسب الاستهلاك")}
+                {line("مواد مستهلكة فعلاً", (r) => r.cogs)}
+                {signed("الربح بدون الثابتة (حسب الاستهلاك)", (r) => r.profitConsumption)}
+                {signed("الربح بعد الثابتة (حسب الاستهلاك)", (r) => r.profitConsumption - fixedOf(r))}
+              </tbody>
+            </table>
+          );
+        })()}
+        <p className="muted text-xs mt-2">المشتريات تُحسب يوم الشراء. «الربح حسب الاستهلاك» يستعمل المواد المستهلكة فعلاً فهو أدق عند شراء مخزون كبير. الثابتة سطر واحد مجمّع (إيجار، STEG، SONEDE، CNSS…): لفصل STEG وSONEDE سجّل كل واحد كمصروف ثابت مستقل في «المصاريف».</p>
       </section>
 
       <section className="card overflow-x-auto mb-5">

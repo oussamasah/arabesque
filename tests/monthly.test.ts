@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import * as S from "@/db/schema";
 import { createDevice, createTestDb, FakeTablet, seedCoffee } from "./helpers";
 import { processPush } from "@/server/sync";
-import { monthlyTable } from "@/server/finance";
+import { expenseDetail, monthlyTable } from "@/server/finance";
 import { tunisLocalToUtc } from "@/lib/time";
 
 const at = (d: number, h: number) => tunisLocalToUtc(2026, 3, d, h, 0);
@@ -27,6 +27,8 @@ describe("monthly table", () => {
     expect(rows[0].morning).toBeGreaterThan(0);
     expect(rows[0].evening).toBeGreaterThan(0);
     expect(rows[0].totalCash).toBe(rows[0].morning + rows[0].evening);
+    const det = await expenseDetail(db, rows);
+    expect(det.some((d) => d.group === "wages") || det.length === 0).toBe(true);
     expect(rows[0].morning).toBe(2 * rows[0].evening); // 2 coffees in the morning, 1 in the evening; the 25th is after the cut-off
   });
 });
