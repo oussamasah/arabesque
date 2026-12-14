@@ -3,8 +3,9 @@ import { getDb } from "@/db";
 import { expenses, orders, stockCounts, stockItems } from "@/db/schema";
 import { getAdmin } from "@/server/auth";
 import { audit } from "@/server/audit";
-import { creditAging, orderLinesFor, productStats, shiftRows } from "@/server/finance";
-import { formatTunis } from "@/lib/time";
+import { creditAging, monthlyReport, orderLinesFor, productStats, shiftRows } from "@/server/finance";
+import { addDays, formatTunis, shiftInfo } from "@/lib/time";
+import { getSettings } from "@/server/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -53,11 +54,21 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
   } else if (kind === "credit") {
     rows = [["customer", "phone", "balance_dt", "oldest_unpaid_day", "age_days", "remaining_tickets"]];
     for (const c of await creditAging(db, to)) rows.push([c.name, c.phone, dt(c.balance), c.oldestUnpaidDay, c.ageDays, c.remainingTickets]);
+  } else if (kind === "monthly") {
+    const st = await getSettings(db);
+    const upTo = addDays(shiftInfo(new Date(), st.morning_start_hour, st.evening_start_hour).businessDay, -1);
+    rows = [["الشهر", "أيام", "كاش صباحية", "كاش مسائية", "سداد كريدي", "المجموع", "STEG", "SONEDE", "الأجور", "كافي (بن)", "مواد أساسية", "المتبقي", "ثابتة مجمّعة (إيجار…)"]];
+    const all = await monthlyReport(db, upTo);
+    for (const r of all) rows.push([r.month, r.days, dt(r.morning), dt(r.evening), dt(r.repayments), dt(r.totalCash), dt(r.steg), dt(r.sonede), dt(r.wages), dt(r.cafe), dt(r.materials), dt(r.remaining), dt(r.otherFixed)]);
+    if (all.length > 1) {
+      const t = (f: (r: (typeof all)[number]) => number) => dt(all.reduce((a, r) => a + f(r), 0));
+      rows.push(["المجموع", all.reduce((a, r) => a + r.days, 0), t((r) => r.morning), t((r) => r.evening), t((r) => r.repayments), t((r) => r.totalCash), t((r) => r.steg), t((r) => r.sonede), t((r) => r.wages), t((r) => r.cafe), t((r) => r.materials), t((r) => r.remaining), t((r) => r.otherFixed)]);
+    }
   } else {
     return new Response("unknown export", { status: 404 });
   }
   await audit(db, admin.email, "export.csv", "export", kind, null, { from, to });
   return new Response(csv(rows), {
-    headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${kind}_${from}_${to}.csv"`, "cache-control": "no-store" },
+    headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${kind === "monthly" ? "monthly" : `${kind}_${from}_${to}`}.csv"`, "cache-control": "no-store" },
   });
 }

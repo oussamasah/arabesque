@@ -1,7 +1,8 @@
 import { getDb } from "@/db";
-import { creditAging, expenseDetail, monthlyTable, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
+import { creditAging, monthlyReport, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
 import { drawerBalance } from "@/server/drawer";
 import { getSettings } from "@/server/settings";
+import { PrintButton } from "../../print/sheet/[id]/PrintButton";
 import { Money, PageTitle, RangeForm, Stat, one, type SP } from "@/admin/ui";
 import { addDays, monthStart, shiftInfo } from "@/lib/time";
 
@@ -16,9 +17,8 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
   const to = one(sp.to) || today;
   const [sum, prods, hours, workers, credit, cash, months] = await Promise.all([
     profitSummary(db, from, to), productStats(db, from, to), salesByHour(db, from, to), workerStats(db, from, to), creditAging(db, today), drawerBalance(db),
-    monthlyTable(db, addDays(today, -1)),
+    monthlyReport(db, addDays(today, -1)),
   ]);
-  const detail = await expenseDetail(db, months);
   const maxH = Math.max(1, ...hours.map((h) => h.orders));
   const best = prods.filter((p) => p.units > 0).slice(0, 5);
   const worst = prods.filter((p) => p.units > 0).slice(-5).reverse();
@@ -29,6 +29,8 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
         <RangeForm from={from} to={to} action="/admin/stats" />
       </PageTitle>
       <div className="flex flex-wrap gap-2 mb-4 no-print text-sm">
+        <a className="btn btn-sm" href="/admin/export/monthly">📊 تصدير الحصيلة الشهرية (Excel)</a>
+        <PrintButton />
         <span className="muted">تصدير CSV:</span>
         {[["orders", "الطلبات"], ["products", "المنتجات"], ["shifts", "الشيفتات"], ["counts", "الجرد"], ["expenses", "المصاريف"], ["credit", "الكريدي"]].map(([k, l]) => (
           <a key={k} className="btn btn-ghost btn-sm" href={`/admin/export/${k}?${q}`}>{l}</a>
@@ -50,22 +52,9 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
       <section className="card overflow-x-auto mb-5">
         <h2 className="h2 mb-2">📅 الحصيلة الشهرية <span className="muted text-sm font-normal">(حتى يوم أمس)</span></h2>
         {months.length === 0 ? <p className="muted">لا توجد بيانات بعد.</p> : (() => {
-          const single = (n: string) => !/[,،]/.test(n);
-          const isSteg = (n: string) => single(n) && /steg|ستاغ|ستيغ|كهرب/i.test(n);
-          const isSonede = (n: string) => single(n) && /sonede|صوناد|سوناد/i.test(n);
-          const isCafe = (d: (typeof detail)[number]) => d.group === "purchase" && /^(بن|قهوة|caf[eé])/i.test(d.name);
-          const pick = (m: string, f: (d: (typeof detail)[number]) => boolean) => detail.filter(f).reduce((a, d) => a + (d.byMonth[m] ?? 0), 0);
-          const rows = months.map((r) => {
-            const steg = pick(r.month, (d) => (d.group === "fixed" || d.group === "other") && isSteg(d.name));
-            const sonede = pick(r.month, (d) => (d.group === "fixed" || d.group === "other") && isSonede(d.name));
-            const cafe = pick(r.month, isCafe);
-            const materials = pick(r.month, (d) => (d.group === "purchase" && !isCafe(d)) || (d.group === "other" && !isSteg(d.name) && !isSonede(d.name)));
-            const otherFixed = pick(r.month, (d) => d.group === "fixed" && !isSteg(d.name) && !isSonede(d.name));
-            const total = r.totalCash;
-            return { r, steg, sonede, cafe, materials, otherFixed, remaining: total - steg - sonede - r.wages - cafe - materials };
-          });
+          const rows = months.map((r) => ({ r, ...r }));
           const keys = ["morning", "evening", "totalCash", "steg", "sonede", "wages", "cafe", "materials", "remaining", "otherFixed"] as const;
-          const val = (x: (typeof rows)[number], k: (typeof keys)[number]) => (k === "morning" || k === "evening" || k === "totalCash" || k === "wages" ? x.r[k] : x[k]);
+          const val = (x: (typeof rows)[number], k: (typeof keys)[number]) => x[k];
           const tot = Object.fromEntries(keys.map((k) => [k, rows.reduce((a, x) => a + val(x, k), 0)])) as Record<(typeof keys)[number], number>;
           const cell = (k: (typeof keys)[number], v: number) => <td key={k} className={k === "remaining" ? `font-black ${v >= 0 ? "text-green-700" : "text-red-700"}` : k === "totalCash" ? "font-bold" : ""}><Money m={v} /></td>;
           return (

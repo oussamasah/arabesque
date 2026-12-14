@@ -262,6 +262,27 @@ export async function expenseDetail(db: Exec, months: { month: string; from: str
   return [...map.values()].sort((a, b) => b.total - a.total);
 }
 
+export interface MonthReport extends MonthRow { steg: number; sonede: number; cafe: number; materials: number; otherFixed: number }
+
+/** The monthly table the Owner reads: cash per shift, STEG, SONEDE, wages, coffee, base materials, what is left. */
+export async function monthlyReport(db: Exec, upTo: string): Promise<MonthReport[]> {
+  const months = await monthlyTable(db, upTo);
+  const detail = await expenseDetail(db, months);
+  const single = (n: string) => !/[,،]/.test(n);
+  const isSteg = (n: string) => single(n) && /steg|ستاغ|ستيغ|كهرب/i.test(n);
+  const isSonede = (n: string) => single(n) && /sonede|صوناد|سوناد/i.test(n);
+  const isCafe = (d: DetailRow) => d.group === "purchase" && /^(بن|قهوة|caf[eé])/i.test(d.name);
+  return months.map((r) => {
+    const pick = (f: (d: DetailRow) => boolean) => detail.filter(f).reduce((a, d) => a + (d.byMonth[r.month] ?? 0), 0);
+    const steg = pick((d) => (d.group === "fixed" || d.group === "other") && isSteg(d.name));
+    const sonede = pick((d) => (d.group === "fixed" || d.group === "other") && isSonede(d.name));
+    const cafe = pick(isCafe);
+    const materials = pick((d) => (d.group === "purchase" && !isCafe(d)) || (d.group === "other" && !isSteg(d.name) && !isSonede(d.name)));
+    const otherFixed = pick((d) => d.group === "fixed" && !isSteg(d.name) && !isSonede(d.name));
+    return { ...r, steg, sonede, cafe, materials, otherFixed, remaining: r.totalCash - steg - sonede - r.wages - cafe - materials };
+  });
+}
+
 /** Real money position, all time: cash that came in minus cash that actually went out (fixed costs and unpaid wages are not cash yet). */
 export interface CashPosition {
   since: string | null;
