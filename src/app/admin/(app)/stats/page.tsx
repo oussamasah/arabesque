@@ -48,51 +48,39 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
       </div>
 
       <section className="card overflow-x-auto mb-5">
-        <h2 className="h2 mb-2">📅 الحصيلة الشهرية بالتفصيل <span className="muted text-sm font-normal">(حتى يوم أمس)</span></h2>
+        <h2 className="h2 mb-2">📅 الحصيلة الشهرية <span className="muted text-sm font-normal">(حتى يوم أمس)</span></h2>
         {months.length === 0 ? <p className="muted">لا توجد بيانات بعد.</p> : (() => {
-          const sum = (f: (r: (typeof months)[number]) => number) => months.reduce((a, r) => a + f(r), 0);
-          const sec = (title: string) => <tr className="bg-[#f3ece3]"><td colSpan={months.length + 2} className="font-bold">{title}</td></tr>;
-          const line = (name: string, f: (r: (typeof months)[number]) => number, cls = "") => (
-            <tr className={cls}><td className="font-semibold">{name}</td>{months.map((r) => <td key={r.month}><Money m={f(r)} /></td>)}<td className="font-bold"><Money m={sum(f)} /></td></tr>
-          );
-          const dg = (g: string) => detail.filter((d) => d.group === g);
-          const dline = (d: (typeof detail)[number]) => (
-            <tr key={d.group + d.name}><td>{d.name}</td>{months.map((r) => <td key={r.month}><Money m={d.byMonth[r.month] ?? 0} /></td>)}<td className="font-bold"><Money m={d.total} /></td></tr>
-          );
-          const fixedOf = (r: (typeof months)[number]) => dg("fixed").reduce((a, d) => a + (d.byMonth[r.month] ?? 0), 0);
-          const signed = (name: string, f: (r: (typeof months)[number]) => number) => (
-            <tr className="bg-gray-50 font-black"><td>{name}</td>{months.map((r) => <td key={r.month} className={f(r) >= 0 ? "text-green-700" : "text-red-700"}><Money m={f(r)} /></td>)}<td className={sum(f) >= 0 ? "text-green-700" : "text-red-700"}><Money m={sum(f)} /></td></tr>
-          );
+          const single = (n: string) => !/[,،]/.test(n);
+          const isSteg = (n: string) => single(n) && /steg|ستاغ|ستيغ|كهرب/i.test(n);
+          const isSonede = (n: string) => single(n) && /sonede|صوناد|سوناد/i.test(n);
+          const isCafe = (d: (typeof detail)[number]) => d.group === "purchase" && /^(بن|قهوة|caf[eé])/i.test(d.name);
+          const pick = (m: string, f: (d: (typeof detail)[number]) => boolean) => detail.filter(f).reduce((a, d) => a + (d.byMonth[m] ?? 0), 0);
+          const rows = months.map((r) => {
+            const steg = pick(r.month, (d) => (d.group === "fixed" || d.group === "other") && isSteg(d.name));
+            const sonede = pick(r.month, (d) => (d.group === "fixed" || d.group === "other") && isSonede(d.name));
+            const cafe = pick(r.month, isCafe);
+            const materials = pick(r.month, (d) => (d.group === "purchase" && !isCafe(d)) || (d.group === "other" && !isSteg(d.name) && !isSonede(d.name)));
+            const otherFixed = pick(r.month, (d) => d.group === "fixed" && !isSteg(d.name) && !isSonede(d.name));
+            const total = r.totalCash;
+            return { r, steg, sonede, cafe, materials, otherFixed, remaining: total - steg - sonede - r.wages - cafe - materials };
+          });
+          const keys = ["morning", "evening", "totalCash", "steg", "sonede", "wages", "cafe", "materials", "remaining", "otherFixed"] as const;
+          const val = (x: (typeof rows)[number], k: (typeof keys)[number]) => (k === "morning" || k === "evening" || k === "totalCash" || k === "wages" ? x.r[k] : x[k]);
+          const tot = Object.fromEntries(keys.map((k) => [k, rows.reduce((a, x) => a + val(x, k), 0)])) as Record<(typeof keys)[number], number>;
+          const cell = (k: (typeof keys)[number], v: number) => <td key={k} className={k === "remaining" ? `font-black ${v >= 0 ? "text-green-700" : "text-red-700"}` : k === "totalCash" ? "font-bold" : ""}><Money m={v} /></td>;
           return (
             <table className="tbl">
-              <thead><tr><th>البند</th>{months.map((r) => <th key={r.month} className="num">{r.month}<div className="muted text-xs font-normal">{r.days} يوم</div></th>)}<th>المجموع</th></tr></thead>
+              <thead><tr><th>الشهر</th><th>كاش صباحية</th><th>كاش مسائية</th><th>المجموع</th><th>STEG</th><th>SONEDE</th><th>الأجور</th><th>كافي (بن)</th><th>مواد أساسية (مشتريات ومنتجات…)</th><th>المتبقي</th><th className="muted">ثابتة مجمّعة (إيجار…)</th></tr></thead>
               <tbody>
-                {sec("💰 المقبوض")}
-                {line("كاش صباحية", (r) => r.morning)}
-                {line("كاش مسائية", (r) => r.evening)}
-                {line("سداد كريدي", (r) => r.repayments)}
-                {line("مجموع الكاش", (r) => r.totalCash, "bg-gray-50 font-bold")}
-                <tr><td>متوسط الكاش / يوم</td>{months.map((r) => <td key={r.month}><Money m={r.avgPerDay} /></td>)}<td><Money m={Math.round(sum((r) => r.totalCash) / Math.max(1, sum((r) => r.days)))} /></td></tr>
-                {sec("🛒 المشتريات (بن، حليب، فحم…)")}
-                {dg("purchase").map(dline)}
-                {line("مجموع المشتريات", (r) => r.purchases, "bg-gray-50 font-bold")}
-                {dg("other").length > 0 && sec("🧾 مصاريف أخرى")}
-                {dg("other").map(dline)}
-                {sec("👷 الأجور")}
-                {dg("wages").map(dline)}
-                {signed("المتبقي بدون الثابتة (كاش)", (r) => r.remaining)}
-                {dg("fixed").length > 0 && sec("🏠 المصاريف الثابتة (موزعة على الأيام)")}
-                {dg("fixed").map(dline)}
-                {signed("المتبقي بعد الثابتة", (r) => r.remaining - fixedOf(r))}
-                {sec("📈 حسب الاستهلاك")}
-                {line("مواد مستهلكة فعلاً", (r) => r.cogs)}
-                {signed("الربح بدون الثابتة (حسب الاستهلاك)", (r) => r.profitConsumption)}
-                {signed("الربح بعد الثابتة (حسب الاستهلاك)", (r) => r.profitConsumption - fixedOf(r))}
+                {rows.map((x) => (
+                  <tr key={x.r.month}><td className="font-semibold num">{x.r.month}<div className="muted text-xs font-normal">{x.r.days} يوم</div></td>{keys.map((k) => cell(k, val(x, k)))}</tr>
+                ))}
+                {rows.length > 1 && <tr className="bg-gray-50 font-bold"><td>المجموع</td>{keys.map((k) => cell(k, tot[k]))}</tr>}
               </tbody>
             </table>
           );
         })()}
-        <p className="muted text-xs mt-2">المشتريات تُحسب يوم الشراء. «الربح حسب الاستهلاك» يستعمل المواد المستهلكة فعلاً فهو أدق عند شراء مخزون كبير. الثابتة سطر واحد مجمّع (إيجار، STEG، SONEDE، CNSS…): لفصل STEG وSONEDE سجّل كل واحد كمصروف ثابت مستقل في «المصاريف».</p>
+        <p className="muted text-xs mt-2">المتبقي = المجموع − STEG − SONEDE − الأجور − كافي − المواد الأساسية. «المواد الأساسية» = كل المشتريات غير البن (حليب، سكر، فحم، ماء، قوبلي…) + المصاريف الأخرى. STEG وSONEDE يظهران عندما تسجّل كل واحد كمصروف مستقل (ثابت أو متغير) باسمه في «المصاريف»؛ حالياً هما داخل السطر الثابت المجمّع (آخر عمود) ولا يدخل في المتبقي.</p>
       </section>
 
       <section className="card overflow-x-auto mb-5">
