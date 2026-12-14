@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import * as S from "@/db/schema";
+import { createDevice, createTestDb, FakeTablet, seedCoffee } from "./helpers";
+import { processPush } from "@/server/sync";
+import { monthlyTable } from "@/server/finance";
+import { tunisLocalToUtc } from "@/lib/time";
+
+const at = (d: number, h: number) => tunisLocalToUtc(2026, 3, d, h, 0);
+
+describe("monthly table", () => {
+  it("is empty without data, then splits cash by shift per month up to the given day", async () => {
+    const db = await createTestDb();
+    expect(await monthlyTable(db, "2026-03-31")).toEqual([]);
+    const seed = await seedCoffee(db);
+    const dev = await createDevice(db);
+    const tab = new FakeTablet(dev.id);
+    const [d] = await db.select().from(S.devices).where(eq(S.devices.id, dev.id));
+    await processPush(db, d, [
+      tab.event([{ product_id: seed.pCoffee.id, qty: 2 }], { at: at(10, 9), payment: "cash" }),
+      tab.event([{ product_id: seed.pCoffee.id, qty: 1 }], { at: at(11, 18), payment: "cash" }),
+      tab.event([{ product_id: seed.pCoffee.id, qty: 1 }], { at: at(25, 18), payment: "cash" }),
+    ], at(25, 23));
+    const rows = await monthlyTable(db, "2026-03-20");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].month).toBe("2026-03");
+    expect(rows[0].morning).toBeGreaterThan(0);
+    expect(rows[0].evening).toBeGreaterThan(0);
+    expect(rows[0].totalCash).toBe(rows[0].morning + rows[0].evening);
+    expect(rows[0].morning).toBe(2 * rows[0].evening); // 2 coffees in the morning, 1 in the evening; the 25th is after the cut-off
+  });
+});

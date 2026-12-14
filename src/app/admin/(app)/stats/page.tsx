@@ -1,9 +1,9 @@
 import { getDb } from "@/db";
-import { creditAging, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
+import { creditAging, monthlyTable, productStats, profitSummary, salesByHour, workerStats } from "@/server/finance";
 import { drawerBalance } from "@/server/drawer";
 import { getSettings } from "@/server/settings";
 import { Money, PageTitle, RangeForm, Stat, one, type SP } from "@/admin/ui";
-import { monthStart, shiftInfo } from "@/lib/time";
+import { addDays, monthStart, shiftInfo } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
 
@@ -14,8 +14,9 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
   const today = shiftInfo(new Date(), s.morning_start_hour, s.evening_start_hour).businessDay;
   const from = one(sp.from) || monthStart(today);
   const to = one(sp.to) || today;
-  const [sum, prods, hours, workers, credit, cash] = await Promise.all([
+  const [sum, prods, hours, workers, credit, cash, months] = await Promise.all([
     profitSummary(db, from, to), productStats(db, from, to), salesByHour(db, from, to), workerStats(db, from, to), creditAging(db, today), drawerBalance(db),
+    monthlyTable(db, addDays(today, -1)),
   ]);
   const maxH = Math.max(1, ...hours.map((h) => h.orders));
   const best = prods.filter((p) => p.units > 0).slice(0, 5);
@@ -44,6 +45,37 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
         <Stat label="📈 الربح" value={<Money m={sum.profitConsumption} />} tone={sum.profitConsumption >= 0 ? "good" : "bad"} hint="المبيعات − المواد المستهلكة − الأجور − الثابتة" />
         <Stat label="الربح (حسب المشتريات)" value={<Money m={sum.profitCash} />} tone={sum.profitCash >= 0 ? "good" : "bad"} hint={<>مشتريات <Money m={sum.purchases} /> بدل المستهلك · مجاني <Money m={sum.freeGiveawaysCost} /></>} />
       </div>
+
+      <section className="card overflow-x-auto mb-5">
+        <h2 className="h2 mb-2">📅 الحصيلة الشهرية <span className="muted text-sm font-normal">(حتى يوم أمس)</span></h2>
+        {months.length === 0 ? <p className="muted">لا توجد بيانات بعد.</p> : (
+          <table className="tbl">
+            <thead><tr><th>الشهر</th><th>أيام</th><th>كاش صباحية</th><th>كاش مسائية</th><th>مجموع الكاش</th><th>مصاريف</th><th>ثابتة</th><th>الأجور</th><th>المتبقي (الربح)</th></tr></thead>
+            <tbody>
+              {months.map((r) => (
+                <tr key={r.month}>
+                  <td className="font-semibold num">{r.month}</td><td className="num">{r.days}</td>
+                  <td><Money m={r.morning} /></td><td><Money m={r.evening} /></td>
+                  <td className="font-bold"><Money m={r.totalCash} /></td>
+                  <td><Money m={r.expenses} /></td><td><Money m={r.fixed} /></td><td><Money m={r.wages} /></td>
+                  <td className={`font-black ${r.remaining >= 0 ? "text-green-700" : "text-red-700"}`}><Money m={r.remaining} /></td>
+                </tr>
+              ))}
+              {months.length > 1 && (() => {
+                const t = months.reduce((a, r) => ({ morning: a.morning + r.morning, evening: a.evening + r.evening, totalCash: a.totalCash + r.totalCash, expenses: a.expenses + r.expenses, fixed: a.fixed + r.fixed, wages: a.wages + r.wages, remaining: a.remaining + r.remaining, days: a.days + r.days }),
+                  { morning: 0, evening: 0, totalCash: 0, expenses: 0, fixed: 0, wages: 0, remaining: 0, days: 0 });
+                return (
+                  <tr className="bg-gray-50 font-bold">
+                    <td>المجموع</td><td className="num">{t.days}</td><td><Money m={t.morning} /></td><td><Money m={t.evening} /></td><td><Money m={t.totalCash} /></td>
+                    <td><Money m={t.expenses} /></td><td><Money m={t.fixed} /></td><td><Money m={t.wages} /></td><td><Money m={t.remaining} /></td>
+                  </tr>
+                );
+              })()}
+            </tbody>
+          </table>
+        )}
+        <p className="muted text-xs mt-2">المتبقي = مجموع الكاش (مبيعات الصباح + المساء + سداد الكريدي) − المصاريف (مشتريات وغيرها) − الثابتة (موزعة على الأيام) − الأجور (مستحقة يومياً). المشتريات تُحسب عند الشراء، فقد يكون الشهر الأول أقل من الحقيقة إذا اشتريت مخزوناً كبيراً.</p>
+      </section>
 
       <section className="card overflow-x-auto mb-5">
         <h2 className="h2 mb-2">ربحية المنتجات</h2>

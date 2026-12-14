@@ -11,7 +11,7 @@ import { priceAt, recipeAt } from "./catalog";
 import { costAt } from "./stock";
 import { wagesInRange } from "./wages";
 import { assertInt, formatDT, roundHalfUp } from "@/lib/money";
-import { daysInMonth, eachDay, shiftEnd, shiftStart, SHIFT_AR, tunisParts, type Shift } from "@/lib/time";
+import { addDays, daysInMonth, eachDay, monthEnd, monthStart, shiftEnd, shiftStart, SHIFT_AR, tunisParts, type Shift } from "@/lib/time";
 
 // ---------------------------------------------------------------- roster
 export async function workerFor(db: Exec, businessDay: string, shift: Shift, s?: Settings): Promise<string> {
@@ -195,6 +195,40 @@ export async function profitSummary(db: Exec, from: string, to: string): Promise
     ordersCount: Number(o.n), voidCount: Number(o.voids), pendingCount: Number(o.pending), ticketOrders: Number(o.tk), ticketValue: Number(o.tkv),
     unpaidCount: Number(unp.n), unpaidValue: Number(unp.v), unpaidLossValue: Number(unp.lossV),
   };
+}
+
+export interface MonthRow {
+  month: string; from: string; to: string; days: number;
+  morning: number; evening: number; repayments: number; totalCash: number;
+  expenses: number; fixed: number; wages: number; remaining: number;
+}
+
+/** Month by month, up to `upTo` (yesterday): cash taken per shift, what went out, and what is left. */
+export async function monthlyTable(db: Exec, upTo: string): Promise<MonthRow[]> {
+  const [first] = await db.select({ d: sql<string | null>`min(${orders.paidBusinessDay})` }).from(orders)
+    .where(and(eq(orders.status, "ok"), eq(orders.paymentType, "cash")));
+  if (!first.d || first.d > upTo) return [];
+  const byShift = await db.select({
+    m: sql<string>`to_char(${orders.paidBusinessDay}, 'YYYY-MM')`, shift: orders.paidShift, t: sql<string>`coalesce(sum(${orders.totalMillimes}), 0)`,
+  }).from(orders).where(and(eq(orders.status, "ok"), eq(orders.paymentType, "cash"), lte(orders.paidBusinessDay, upTo),
+    sql`not (${orders.flags} && array['paid_to_owner','paid_by_worker']::text[])`)).groupBy(sql`1`, orders.paidShift);
+  const rows: MonthRow[] = [];
+  let from = monthStart(first.d);
+  while (from <= upTo) {
+    const to = monthEnd(from) < upTo ? monthEnd(from) : upTo;
+    const month = from.slice(0, 7);
+    const sum = await profitSummary(db, from, to);
+    const morning = byShift.filter((r) => r.m === month && r.shift === "morning").reduce((a, r) => a + Number(r.t), 0);
+    const evening = byShift.filter((r) => r.m === month && r.shift === "evening").reduce((a, r) => a + Number(r.t), 0);
+    const totalCash = morning + evening + sum.creditRepayments;
+    const expenses = sum.purchases + sum.otherVariable;
+    rows.push({
+      month, from, to, days: eachDay(from, to).length, morning, evening, repayments: sum.creditRepayments, totalCash,
+      expenses, fixed: sum.fixedProrated, wages: sum.wages, remaining: totalCash - expenses - sum.fixedProrated - sum.wages,
+    });
+    from = addDays(monthEnd(from), 1);
+  }
+  return rows;
 }
 
 /** Real money position, all time: cash that came in minus cash that actually went out (fixed costs and unpaid wages are not cash yet). */
