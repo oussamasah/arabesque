@@ -31,7 +31,8 @@ export default async function StatsPage({ searchParams }: { searchParams: SP }) 
       </PageTitle>
       <div className="flex flex-wrap gap-2 mb-4 no-print text-sm">
         <a className="btn btn-sm" href={`/admin/export/monthly?${one(sp.from) ? `from=${one(sp.from)}&` : ""}${one(sp.to) ? `to=${one(sp.to)}` : ""}`}>📊 تحميل Excel (.xlsx)</a>
-        <a className="btn btn-sm" href={`/admin/export/recette?from=${from}&to=${to}`}>📥 Excel recettes (matin / soir)</a>
+        <a className="btn btn-sm" href={`/admin/export/recette?from=${from}&to=${to}`}>📥 Excel recettes (avec estimation des jours vides)</a>
+        <a className="btn btn-ghost btn-sm" href={`/admin/export/recette?from=${from}&to=${to}&estimate=0`}>sans estimation</a>
         <PrintButton />
         <span className="muted">تصدير CSV:</span>
         {[["orders", "الطلبات"], ["products", "المنتجات"], ["shifts", "الشيفتات"], ["counts", "الجرد"], ["expenses", "المصاريف"], ["credit", "الكريدي"]].map(([k, l]) => (

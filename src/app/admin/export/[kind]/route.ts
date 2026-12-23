@@ -6,7 +6,7 @@ import { audit } from "@/server/audit";
 import { creditAging, dailyRecette, expenseDetail, monthlyReport, orderLinesFor, productStats, shiftRows } from "@/server/finance";
 import { addDays, eachDay, formatTunis, monthStart, shiftInfo } from "@/lib/time";
 import { getSettings } from "@/server/settings";
-import { buildXlsx } from "@/lib/xlsx";
+import { buildXlsx, type Sheet } from "@/lib/xlsx";
 
 export const dynamic = "force-dynamic";
 
@@ -64,10 +64,40 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
     const n = (m: number) => Math.round(m) / 1000;
     const fr = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
     const days = await dailyRecette(db, f, t);
-    const body: (string | number)[][] = days.map((d) => [fr(d.day), n(d.morning), n(d.evening), n(d.total)]);
-    const sum = (k: "morning" | "evening" | "total") => n(days.reduce((a, d) => a + d[k], 0));
-    const sheet: (string | number)[][] = [["Date", "Recette Matin", "Recette Soir", "Total"], ...body, ["Total", sum("morning"), sum("evening"), sum("total")]];
-    const file = buildXlsx([{ name: "Recettes", rows: sheet, boldRows: [0, sheet.length - 1], widths: [14, 16, 16, 14], rtl: false }]);
+    // Days without any recorded takings (before the system started, or no sale) up to yesterday get an estimate:
+    // the average Matin / Soir of the days that do have takings. They are marked "Estimé" and counted apart.
+    const yesterday = addDays(today, -1);
+    const withEstimate = url.searchParams.get("estimate") !== "0";
+    let base = days.filter((d) => d.total > 0);
+    if (!base.length) base = (await dailyRecette(db, addDays(yesterday, -120), yesterday)).filter((d) => d.total > 0);
+    const avgM = base.length ? Math.round(base.reduce((a, d) => a + d.morning, 0) / base.length) : 0;
+    const avgE = base.length ? Math.round(base.reduce((a, d) => a + d.evening, 0) / base.length) : 0;
+    const rowsOut = days.map((d) => {
+      const est = withEstimate && d.total === 0 && d.day <= yesterday && base.length > 0;
+      return { day: d.day, est, morning: est ? avgM : d.morning, evening: est ? avgE : d.evening, total: est ? avgM + avgE : d.total };
+    });
+    const sum = (rs: typeof rowsOut, k: "morning" | "evening" | "total") => n(rs.reduce((a, d) => a + d[k], 0));
+    const real = rowsOut.filter((r) => !r.est && r.total > 0), estimated = rowsOut.filter((r) => r.est);
+    const head = withEstimate ? ["Date", "Recette Matin", "Recette Soir", "Total", "Type"] : ["Date", "Recette Matin", "Recette Soir", "Total"];
+    const sheet: (string | number)[][] = [head,
+      ...rowsOut.map((d) => [fr(d.day), n(d.morning), n(d.evening), n(d.total), ...(withEstimate ? [d.est ? "Estimé" : d.total > 0 ? "Réel" : ""] : [])]),
+      ["Total", sum(rowsOut, "morning"), sum(rowsOut, "evening"), sum(rowsOut, "total")]];
+    const sheets: Sheet[] = [{ name: "Recettes", rows: sheet, boldRows: [0, sheet.length - 1], widths: [14, 16, 16, 14, 10], rtl: false }];
+    if (withEstimate) {
+      sheets.push({
+        name: "Résumé", rtl: false, boldRows: [0], widths: [26, 10, 16, 16, 14],
+        rows: [
+          ["", "Jours", "Recette Matin", "Recette Soir", "Total"],
+          ["Réel", real.length, sum(real, "morning"), sum(real, "evening"), sum(real, "total")],
+          ["Estimé", estimated.length, sum(estimated, "morning"), sum(estimated, "evening"), sum(estimated, "total")],
+          ["Total général", rowsOut.length, sum(rowsOut, "morning"), sum(rowsOut, "evening"), sum(rowsOut, "total")],
+          [],
+          ["Moyenne utilisée par jour", "", n(avgM), n(avgE), n(avgM + avgE)],
+          [`Calculée sur ${base.length} jour(s) avec recette.`],
+        ],
+      });
+    }
+    const file = buildXlsx(sheets);
     await audit(db, admin.email, "export.xlsx", "export", kind, null, { from: f, to: t });
     return new Response(file as unknown as BodyInit, {
       headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="recettes_${f}_${t}.xlsx"`, "cache-control": "no-store" },
