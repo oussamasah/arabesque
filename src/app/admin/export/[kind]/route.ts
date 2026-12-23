@@ -64,25 +64,30 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
     const n = (m: number) => Math.round(m) / 1000;
     const fr = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
     const days = await dailyRecette(db, f, t);
-    // Days without any recorded takings (before the system started, or no sale) up to yesterday get an estimate:
-    // the average Matin / Soir of the days that do have takings. They are marked "Estimé" and counted apart.
+    // Days without any recorded takings (before the system started, or no sale) up to yesterday are estimated from history:
+    // the average Matin / Soir of the SAME WEEKDAY (an empty Thursday takes the real Thursdays), else the overall average.
     const yesterday = addDays(today, -1);
     const withEstimate = url.searchParams.get("estimate") !== "0";
-    let base = days.filter((d) => d.total > 0);
-    if (!base.length) base = (await dailyRecette(db, addDays(yesterday, -120), yesterday)).filter((d) => d.total > 0);
-    const avgM = base.length ? Math.round(base.reduce((a, d) => a + d.morning, 0) / base.length) : 0;
-    const avgE = base.length ? Math.round(base.reduce((a, d) => a + d.evening, 0) / base.length) : 0;
+    const hist = (await dailyRecette(db, addDays(yesterday, -1100), yesterday)).filter((d) => d.total > 0);
+    const DAYS_FR = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+    const dow = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay();
+    const avg = (xs: { morning: number; evening: number }[]) => ({ morning: Math.round(xs.reduce((a, d) => a + d.morning, 0) / xs.length), evening: Math.round(xs.reduce((a, d) => a + d.evening, 0) / xs.length) });
+    const guess = (day: string): { morning: number; evening: number; src: string } | null => {
+      const same = hist.filter((d) => dow(d.day) === dow(day));
+      if (same.length) return { ...avg(same), src: `moyenne des ${same.length} ${DAYS_FR[dow(day)]}(s) réel(s)` };
+      return hist.length ? { ...avg(hist), src: "moyenne générale" } : null;
+    };
     const rowsOut = days.map((d) => {
-      const est = withEstimate && d.total === 0 && d.day <= yesterday && base.length > 0;
-      return { day: d.day, est, morning: est ? avgM : d.morning, evening: est ? avgE : d.evening, total: est ? avgM + avgE : d.total };
+      const g = withEstimate && d.total === 0 && d.day <= yesterday ? guess(d.day) : null;
+      return g ? { day: d.day, est: true, src: g.src, morning: g.morning, evening: g.evening, total: g.morning + g.evening } : { day: d.day, est: false, src: "", morning: d.morning, evening: d.evening, total: d.total };
     });
     const sum = (rs: typeof rowsOut, k: "morning" | "evening" | "total") => n(rs.reduce((a, d) => a + d[k], 0));
     const real = rowsOut.filter((r) => !r.est && r.total > 0), estimated = rowsOut.filter((r) => r.est);
-    const head = withEstimate ? ["Date", "Recette Matin", "Recette Soir", "Total", "Type"] : ["Date", "Recette Matin", "Recette Soir", "Total"];
+    const head = withEstimate ? ["Date", "Recette Matin", "Recette Soir", "Total", "Type", "Base de l'estimation"] : ["Date", "Recette Matin", "Recette Soir", "Total"];
     const sheet: (string | number)[][] = [head,
-      ...rowsOut.map((d) => [fr(d.day), n(d.morning), n(d.evening), n(d.total), ...(withEstimate ? [d.est ? "Estimé" : d.total > 0 ? "Réel" : ""] : [])]),
+      ...rowsOut.map((d) => [fr(d.day), n(d.morning), n(d.evening), n(d.total), ...(withEstimate ? [d.est ? "Estimé" : d.total > 0 ? "Réel" : "", d.src] : [])]),
       ["Total", sum(rowsOut, "morning"), sum(rowsOut, "evening"), sum(rowsOut, "total")]];
-    const sheets: Sheet[] = [{ name: "Recettes", rows: sheet, boldRows: [0, sheet.length - 1], widths: [14, 16, 16, 14, 10], rtl: false }];
+    const sheets: Sheet[] = [{ name: "Recettes", rows: sheet, boldRows: [0, sheet.length - 1], widths: [14, 16, 16, 14, 10, 34], rtl: false }];
     if (withEstimate) {
       sheets.push({
         name: "Résumé", rtl: false, boldRows: [0], widths: [26, 10, 16, 16, 14],
@@ -92,8 +97,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
           ["Estimé", estimated.length, sum(estimated, "morning"), sum(estimated, "evening"), sum(estimated, "total")],
           ["Total général", rowsOut.length, sum(rowsOut, "morning"), sum(rowsOut, "evening"), sum(rowsOut, "total")],
           [],
-          ["Moyenne utilisée par jour", "", n(avgM), n(avgE), n(avgM + avgE)],
-          [`Calculée sur ${base.length} jour(s) avec recette.`],
+          ["Estimation : moyenne des recettes réelles du même jour de la semaine (sinon moyenne générale)."],
         ],
       });
     }
