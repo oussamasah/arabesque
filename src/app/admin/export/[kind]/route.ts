@@ -64,7 +64,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
     const n = (m: number) => Math.round(m) / 1000;
     const fr = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
     const days = await dailyRecette(db, f, t);
-    // Days without any recorded takings (before the system started, or no sale) up to yesterday are estimated from history:
+    // Days without any recorded takings (before the system started, no sale, or still to come in the range) are estimated from history:
     // the average Matin / Soir of the SAME WEEKDAY (an empty Thursday takes the real Thursdays), else the overall average.
     const yesterday = addDays(today, -1);
     const withEstimate = url.searchParams.get("estimate") !== "0";
@@ -78,8 +78,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
       return hist.length ? { ...avg(hist), src: "moyenne générale" } : null;
     };
     const rowsOut = days.map((d) => {
-      const g = withEstimate && d.total === 0 && d.day <= yesterday ? guess(d.day) : null;
-      return g ? { day: d.day, est: true, src: g.src, morning: g.morning, evening: g.evening, total: g.morning + g.evening } : { day: d.day, est: false, src: "", morning: d.morning, evening: d.evening, total: d.total };
+      const g = withEstimate && d.total === 0 ? guess(d.day) : null;
+      return g ? { day: d.day, est: true, src: d.day > today ? `prévision : ${g.src}` : g.src, morning: g.morning, evening: g.evening, total: g.morning + g.evening } : { day: d.day, est: false, src: "", morning: d.morning, evening: d.evening, total: d.total };
     });
     const sum = (rs: typeof rowsOut, k: "morning" | "evening" | "total") => n(rs.reduce((a, d) => a + d[k], 0));
     const real = rowsOut.filter((r) => !r.est && r.total > 0), estimated = rowsOut.filter((r) => r.est);
