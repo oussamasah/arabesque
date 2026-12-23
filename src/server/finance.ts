@@ -302,6 +302,21 @@ export async function monthlyReport(db: Exec, upTo: string, fromDay?: string): P
   });
 }
 
+export interface RecetteDay { day: string; morning: number; evening: number; total: number }
+
+/** Cash takings per business day and shift (the shift that took the payment), every day of the range listed. */
+export async function dailyRecette(db: Exec, from: string, to: string): Promise<RecetteDay[]> {
+  const rows = await db.select({
+    d: sql<string>`to_char(${orders.paidBusinessDay}, 'YYYY-MM-DD')`, shift: orders.paidShift, t: sql<string>`coalesce(sum(${orders.totalMillimes}), 0)`,
+  }).from(orders).where(and(eq(orders.status, "ok"), eq(orders.paymentType, "cash"), gte(orders.paidBusinessDay, from), lte(orders.paidBusinessDay, to),
+    sql`not (${orders.flags} && array['paid_to_owner','paid_by_worker']::text[])`)).groupBy(sql`1`, orders.paidShift);
+  return eachDay(from, to).map((day) => {
+    const m = rows.filter((r) => r.d === day && r.shift === "morning").reduce((a, r) => a + Number(r.t), 0);
+    const e = rows.filter((r) => r.d === day && r.shift === "evening").reduce((a, r) => a + Number(r.t), 0);
+    return { day, morning: m, evening: e, total: m + e };
+  });
+}
+
 /** Real money position, all time: cash that came in minus cash that actually went out (fixed costs and unpaid wages are not cash yet). */
 export interface CashPosition {
   since: string | null;

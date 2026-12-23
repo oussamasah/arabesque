@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import * as S from "@/db/schema";
 import { createDevice, createTestDb, FakeTablet, seedCoffee } from "./helpers";
 import { processPush } from "@/server/sync";
-import { expenseDetail, monthlyReport, monthlyTable } from "@/server/finance";
+import { dailyRecette, expenseDetail, monthlyReport, monthlyTable } from "@/server/finance";
 import { tunisLocalToUtc } from "@/lib/time";
 
 const at = (d: number, h: number) => tunisLocalToUtc(2026, 3, d, h, 0);
@@ -40,5 +40,12 @@ describe("monthly table", () => {
     const [one] = await monthlyReport(db, "2026-03-10", "2026-03-10");
     expect(one.fixedTotal).toBe(5_500_000);
     expect(one.profit).toBe(one.profitBefore - 5_500_000);
+    // daily recette: every day listed, shifts split, the 25th outside the range is left out
+    const rec = await dailyRecette(db, "2026-03-09", "2026-03-12");
+    expect(rec.map((r) => r.day)).toEqual(["2026-03-09", "2026-03-10", "2026-03-11", "2026-03-12"]);
+    expect([rec[0].total, rec[1].evening, rec[2].morning, rec[3].total]).toEqual([0, 0, 0, 0]);
+    expect(rec[1].morning).toBe(rows[0].morning);
+    expect(rec[2].evening).toBe(rows[0].evening);
+    expect(rec[1].total).toBe(rec[1].morning + rec[1].evening);
   });
 });

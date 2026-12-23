@@ -1,6 +1,6 @@
 /** Minimal .xlsx writer (no dependencies): sheets of strings/numbers, bold rows, right-to-left view. */
 export type Cell = string | number | null | undefined;
-export interface Sheet { name: string; rows: Cell[][]; boldRows?: number[]; widths?: number[] }
+export interface Sheet { name: string; rows: Cell[][]; boldRows?: number[]; widths?: number[]; /** right-to-left view (default true) */ rtl?: boolean }
 
 const te = new TextEncoder();
 const xmlEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -36,7 +36,7 @@ function sheetXml(sh: Sheet): string {
     }).join("");
     return `<row r="${ri + 1}">${cells}</row>`;
   }).join("");
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews>${cols}<sheetData>${rows}</sheetData></worksheet>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView${sh.rtl === false ? "" : ' rightToLeft="1"'} workbookViewId="0"/></sheetViews>${cols}<sheetData>${rows}</sheetData></worksheet>`;
 }
 
 export function buildXlsx(sheets: Sheet[]): Uint8Array {

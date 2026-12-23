@@ -3,8 +3,8 @@ import { getDb } from "@/db";
 import { expenses, orders, stockCounts, stockItems } from "@/db/schema";
 import { getAdmin } from "@/server/auth";
 import { audit } from "@/server/audit";
-import { creditAging, expenseDetail, monthlyReport, orderLinesFor, productStats, shiftRows } from "@/server/finance";
-import { addDays, formatTunis, shiftInfo } from "@/lib/time";
+import { creditAging, dailyRecette, expenseDetail, monthlyReport, orderLinesFor, productStats, shiftRows } from "@/server/finance";
+import { addDays, eachDay, formatTunis, monthStart, shiftInfo } from "@/lib/time";
 import { getSettings } from "@/server/settings";
 import { buildXlsx } from "@/lib/xlsx";
 
@@ -55,6 +55,23 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
   } else if (kind === "credit") {
     rows = [["customer", "phone", "balance_dt", "oldest_unpaid_day", "age_days", "remaining_tickets"]];
     for (const c of await creditAging(db, to)) rows.push([c.name, c.phone, dt(c.balance), c.oldestUnpaidDay, c.ageDays, c.remainingTickets]);
+  } else if (kind === "recette") {
+    const st = await getSettings(db);
+    const today = shiftInfo(new Date(), st.morning_start_hour, st.evening_start_hour).businessDay;
+    const f = url.searchParams.get("from") ?? monthStart(today);
+    const t = url.searchParams.get("to") ?? today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || !/^\d{4}-\d{2}-\d{2}$/.test(t) || f > t || eachDay(f, t).length > 1100) return new Response("bad range", { status: 400 });
+    const n = (m: number) => Math.round(m) / 1000;
+    const fr = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+    const days = await dailyRecette(db, f, t);
+    const body: (string | number)[][] = days.map((d) => [fr(d.day), n(d.morning), n(d.evening), n(d.total)]);
+    const sum = (k: "morning" | "evening" | "total") => n(days.reduce((a, d) => a + d[k], 0));
+    const sheet: (string | number)[][] = [["Date", "Recette Matin", "Recette Soir", "Total"], ...body, ["Total", sum("morning"), sum("evening"), sum("total")]];
+    const file = buildXlsx([{ name: "Recettes", rows: sheet, boldRows: [0, sheet.length - 1], widths: [14, 16, 16, 14], rtl: false }]);
+    await audit(db, admin.email, "export.xlsx", "export", kind, null, { from: f, to: t });
+    return new Response(file as unknown as BodyInit, {
+      headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="recettes_${f}_${t}.xlsx"`, "cache-control": "no-store" },
+    });
   } else if (kind === "monthly") {
     const st = await getSettings(db);
     const upTo = url.searchParams.get("to") ?? addDays(shiftInfo(new Date(), st.morning_start_hour, st.evening_start_hour).businessDay, -1);
